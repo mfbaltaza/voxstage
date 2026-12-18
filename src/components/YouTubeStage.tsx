@@ -142,6 +142,7 @@ export function YouTubeStage() {
   const loadedTrackRef = useRef<TrackItem | null>(null);
   const initialTrackHandledRef = useRef(false);
   const desiredAutoplayRef = useRef(true);
+  const bootNowRef = useRef<(() => void) | null>(null);
 
   const lastPlayToggleSeqRef = useRef(playToggleSeq);
   const lastRestartSeqRef = useRef(restartSeq);
@@ -322,10 +323,65 @@ export function YouTubeStage() {
       }
     };
 
-    void boot();
+    let bootStarted = false;
+    let rafId = 0;
+    let idleId: number | null = null;
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const clearScheduledBoot = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (idleId !== null && typeof window.cancelIdleCallback === 'function') {
+        window.cancelIdleCallback(idleId);
+        idleId = null;
+      }
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    const startBoot = () => {
+      if (cancelled || bootStarted) return;
+      bootStarted = true;
+      clearScheduledBoot();
+      void boot();
+    };
+
+    bootNowRef.current = startBoot;
+
+    // Defer YouTube IFrame API bootstrap until after initial paint so the cued
+    // poster paints immediately (fast FCP/LCP). Explicit retries or user play
+    // intents call `bootNowRef.current()` to start immediately.
+    if (initSeq > 0) {
+      startBoot();
+    } else {
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (cancelled || bootStarted) return;
+        if (typeof window.requestIdleCallback === 'function') {
+          idleId = window.requestIdleCallback(
+            () => {
+              idleId = null;
+              startBoot();
+            },
+            { timeout: 1200 }
+          );
+        } else {
+          timerId = setTimeout(() => {
+            timerId = null;
+            startBoot();
+          }, 150);
+        }
+      });
+    }
 
     return () => {
       cancelled = true;
+      clearScheduledBoot();
+      if (bootNowRef.current === startBoot) bootNowRef.current = null;
       playerReadyRef.current = false;
       playerRef.current = null;
       loadedTrackRef.current = null;
@@ -397,7 +453,10 @@ export function YouTubeStage() {
     }
 
     // Wait for onReady; when `playerReady` flips true this effect runs again.
-    if (!playerReady) return;
+    if (!playerReady) {
+      if (desiredAutoplayRef.current) bootNowRef.current?.();
+      return;
+    }
     const player = playerRef.current;
     if (!player) return;
     // Already dispatched to (or currently playing on) this player instance.
@@ -473,9 +532,13 @@ export function YouTubeStage() {
     lastPlayToggleSeqRef.current = playToggleSeq;
 
     const player = playerRef.current;
-    if (!player || !playerReadyRef.current) return;
     const store = useAppStore.getState();
     if (!store.currentTrack || store.playerError) return;
+    if (!player || !playerReadyRef.current) {
+      desiredAutoplayRef.current = true;
+      bootNowRef.current?.();
+      return;
+    }
 
     let state: number = PLAYER_STATE.UNSTARTED;
     try {
@@ -508,9 +571,13 @@ export function YouTubeStage() {
     lastRestartSeqRef.current = restartSeq;
 
     const player = playerRef.current;
-    if (!player || !playerReadyRef.current) return;
     const store = useAppStore.getState();
     if (!store.currentTrack) return;
+    if (!player || !playerReadyRef.current) {
+      desiredAutoplayRef.current = true;
+      bootNowRef.current?.();
+      return;
+    }
 
     const clock = clockRef.current;
     const now = performance.now();
@@ -651,16 +718,17 @@ export function YouTubeStage() {
   /* ------------------------------------------------------------------ */
 
   const showError = Boolean(playerError);
-  const showLoading = !playerReady && !playerError;
-  const showIdle = !currentTrack && !playerError;
+  const showLoading = !playerReady && !playerError && !currentTrack;
+  const showIdle = !currentTrack && !playerError && playerReady;
+  const isCuedOrBooting =
+    !playerReady || playerState === null || playerState === PLAYER_STATE.CUED;
   const showPaused =
-    playerReady &&
     Boolean(currentTrack) &&
     !playerError &&
     !isPlaying &&
     !resultsOpen &&
-    (playerState === PLAYER_STATE.PAUSED || playerState === PLAYER_STATE.CUED);
-  const showCuedPoster = showPaused && playerState === PLAYER_STATE.CUED;
+    (isCuedOrBooting || playerState === PLAYER_STATE.PAUSED);
+  const showCuedPoster = showPaused && isCuedOrBooting;
 
   return (
     <div
@@ -680,6 +748,10 @@ export function YouTubeStage() {
             <img
               src={currentTrack.thumbnailUrl}
               alt=""
+              width={480}
+              height={360}
+              fetchPriority="high"
+              decoding="async"
               draggable={false}
               className="h-full w-full scale-[1.03] object-cover opacity-55"
             />

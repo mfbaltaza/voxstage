@@ -1,22 +1,41 @@
-import { useEffect } from 'react';
-import { ListMusic, MicVocal, X } from 'lucide-react';
+import { Suspense, lazy, useEffect } from 'react';
+import { ListMusic, LoaderCircle, MicVocal, X } from 'lucide-react';
 import { audioEngine } from './audio/AudioEngine';
-import { tabKeyDetector } from './audio/TabKeyDetector';
 import { performanceEngine } from './scoring/PerformanceEngine';
 import { CURATED_TRACKS } from './youtube/curatedTracks';
 import { useAppStore } from './store/useAppStore';
 import { TopBar } from './components/TopBar';
-import { VocalStudioPanel } from './components/VocalStudioPanel';
 import { TransportBar } from './components/TransportBar';
-import { AudioCheckModal } from './components/AudioCheckModal';
-import { RecordingReviewModal } from './components/RecordingReviewModal';
 import { YouTubeStage } from './components/YouTubeStage';
-import { QueuePanel } from './components/QueuePanel';
 import { PitchHighway } from './components/PitchHighway';
 import { PerformanceHud } from './components/PerformanceHud';
 import { HypeLayer } from './components/HypeLayer';
-import { ResultsOverlay } from './components/ResultsOverlay';
 import type { RightRailTab } from './types';
+
+const VocalStudioPanel = lazy(() =>
+  import('./components/VocalStudioPanel').then((m) => ({ default: m.VocalStudioPanel }))
+);
+const QueuePanel = lazy(() =>
+  import('./components/QueuePanel').then((m) => ({ default: m.QueuePanel }))
+);
+const AudioCheckModal = lazy(() =>
+  import('./components/AudioCheckModal').then((m) => ({ default: m.AudioCheckModal }))
+);
+const RecordingReviewModal = lazy(() =>
+  import('./components/RecordingReviewModal').then((m) => ({ default: m.RecordingReviewModal }))
+);
+const ResultsOverlay = lazy(() =>
+  import('./components/ResultsOverlay').then((m) => ({ default: m.ResultsOverlay }))
+);
+
+function DrawerFallback() {
+  return (
+    <div className="flex h-40 items-center justify-center text-[#9A968E]">
+      <LoaderCircle className="h-5 w-5 animate-spin text-[#F5A623]" aria-hidden="true" />
+      <span className="sr-only">Loading panel…</span>
+    </div>
+  );
+}
 
 const HYPE_BURST: [emoji: string, label: string, color: string][] = [
   ['🔥', 'Fire', '#f5a623'],
@@ -65,6 +84,9 @@ export function App() {
   const monitorEnabled = useAppStore((s) => s.monitorEnabled);
   const lastRecordingId = useAppStore((s) => s.lastRecording?.id ?? null);
   const currentTrackId = useAppStore((s) => s.currentTrack?.id ?? null);
+  const audioCheckOpen = useAppStore((s) => s.audioCheckOpen);
+  const recordingReviewOpen = useAppStore((s) => s.recordingReviewOpen);
+  const resultsOpen = useAppStore((s) => s.resultsOpen);
 
   /* ------------------------------------------------------------------ */
   /*  Tab-audio key detection lifecycle                                  */
@@ -72,13 +94,20 @@ export function App() {
   useEffect(() => {
     const { status, detectedKeyRoot } = useAppStore.getState().keyDetection;
     if (status === 'listening' || detectedKeyRoot !== null) {
-      tabKeyDetector.reset();
+      void import('./audio/TabKeyDetector').then(({ tabKeyDetector }) => {
+        tabKeyDetector.reset();
+      });
     }
   }, [currentTrackId]);
 
   useEffect(() => {
     return () => {
-      tabKeyDetector.stop();
+      const { status, detectedKeyRoot } = useAppStore.getState().keyDetection;
+      if (status === 'listening' || detectedKeyRoot !== null) {
+        void import('./audio/TabKeyDetector').then(({ tabKeyDetector }) => {
+          tabKeyDetector.stop();
+        });
+      }
     };
   }, []);
 
@@ -365,16 +394,30 @@ export function App() {
 
             {/* Drawer content */}
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              {rightRailTab === 'studio' ? <VocalStudioPanel /> : <QueuePanel />}
+              <Suspense fallback={<DrawerFallback />}>
+                {rightRailTab === 'studio' ? <VocalStudioPanel /> : <QueuePanel />}
+              </Suspense>
             </div>
           </aside>
         )}
       </div>
 
-      {/* Modals & overlays */}
-      <AudioCheckModal />
-      <RecordingReviewModal />
-      <ResultsOverlay />
+      {/* Modals & overlays — mounted & fetched on demand */}
+      {audioCheckOpen && (
+        <Suspense fallback={null}>
+          <AudioCheckModal />
+        </Suspense>
+      )}
+      {recordingReviewOpen && (
+        <Suspense fallback={null}>
+          <RecordingReviewModal />
+        </Suspense>
+      )}
+      {resultsOpen && (
+        <Suspense fallback={null}>
+          <ResultsOverlay />
+        </Suspense>
+      )}
     </div>
   );
 }
