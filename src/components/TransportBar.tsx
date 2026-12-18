@@ -303,34 +303,31 @@ export function TransportBar() {
   const vocalPct = Math.round(vocalVolume * 100);
 
   return (
-    <footer className="relative z-30 shrink-0 border-t border-white/[0.07] bg-[#090a17]/92 shadow-[0_-18px_50px_rgba(0,0,0,0.45)] backdrop-blur-2xl">
-      {/* subtle top neon hairline */}
-      <div className="pointer-events-none absolute inset-x-0 -top-px h-px bg-gradient-to-r from-transparent via-fuchsia-500/50 to-transparent" />
-
-      {/* Recording error toast (e.g. mic not connected yet) */}
+    <footer className="relative z-30 shrink-0 border-t border-[#26262C] bg-[#141417]">
+      {/* Recording error toast */}
       {recordError && (
         <div
           role="alert"
-          className="absolute bottom-[calc(100%+10px)] right-4 z-50 flex max-w-sm items-start gap-2 rounded-xl border border-rose-400/45 bg-[#1b0a17]/95 px-3 py-2.5 text-[11.5px] font-medium leading-snug text-rose-100 shadow-[0_16px_50px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+          className="absolute bottom-[calc(100%+10px)] right-4 z-50 flex max-w-sm items-start gap-2 rounded-lg border border-[#E5484D]/50 bg-[#1C1214] px-3 py-2 text-[12px] leading-snug text-[#F2EFE9]"
         >
-          <span className="mt-0.5 shrink-0 text-rose-300">●</span>
+          <span className="mt-0.5 shrink-0 text-[#E5484D]">●</span>
           <span className="min-w-0 flex-1">{recordError}</span>
           <button
             type="button"
             onClick={dismissRecordError}
             aria-label="Dismiss recording error"
-            className="shrink-0 rounded-md px-1 text-rose-200/70 transition hover:bg-white/10 hover:text-white"
+            className="shrink-0 rounded px-1 text-[#9A968E] transition-colors hover:text-[#F2EFE9]"
           >
             ✕
           </button>
         </div>
       )}
 
-      {/* Row 1: interactive timeline | hype reactions | record cluster */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 px-4 pb-1 pt-2.5 sm:px-5">
+      {/* Row 1: timeline | hype | record */}
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2 px-4 pb-1 pt-2 sm:px-5">
         <span
           ref={currentTimeRef}
-          className="w-11 shrink-0 text-right font-mono text-[11.5px] font-semibold tabular-nums text-slate-200"
+          className="w-11 shrink-0 text-right font-mono text-[11.5px] font-medium tabular-nums text-[#F2EFE9]"
         >
           00:00
         </span>
@@ -350,33 +347,27 @@ export function TransportBar() {
           onKeyDown={handleScrubberKeyDown}
           className="group/timeline relative flex h-6 min-w-[72px] flex-1 cursor-pointer touch-none select-none items-center outline-none"
         >
-          {/* Track */}
-          <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08] ring-1 ring-inset ring-white/[0.04] transition-all duration-150 group-hover/timeline:h-2.5 group-focus-visible/timeline:ring-2 group-focus-visible/timeline:ring-violet-400/70">
-            {/* buffered glow */}
-            <div className="absolute inset-0 bg-gradient-to-r from-white/[0.03] to-transparent" />
-            {/* fill */}
+          <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#26262C] transition-all duration-150 group-hover/timeline:h-2 group-focus-visible/timeline:ring-2 group-focus-visible/timeline:ring-[#F5A623]">
             <div
               ref={fillRef}
-              className="absolute inset-0 origin-left rounded-full bg-gradient-to-r from-fuchsia-500 via-violet-400 to-cyan-300 shadow-[0_0_14px_rgba(168,85,247,0.65)]"
+              className="absolute inset-0 origin-left rounded-full bg-[#F5A623]"
               style={{ transform: 'scaleX(0)' }}
             />
           </div>
 
-          {/* Thumb */}
           <div
             ref={thumbRef}
-            className={`pointer-events-none absolute top-1/2 z-10 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-violet-500 shadow-[0_0_0_4px_rgba(145,70,255,0.25),0_0_16px_rgba(168,85,247,0.8)] transition-[height,width,opacity] duration-150 ${
+            className={`pointer-events-none absolute top-1/2 z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0C0C0E] bg-[#F2EFE9] transition-opacity duration-150 ${
               scrubbing
-                ? 'scale-110 opacity-100'
+                ? 'opacity-100'
                 : 'opacity-0 group-hover/timeline:opacity-100 group-focus-visible/timeline:opacity-100'
             }`}
             style={{ left: '0%' }}
           />
 
-          {/* Hover / drag time tooltip */}
           <div
             ref={tipRef}
-            className={`pointer-events-none absolute -top-8 z-20 -translate-x-1/2 rounded-lg border border-white/15 bg-[#12142b]/95 px-2 py-0.5 font-mono text-[10.5px] font-bold tabular-nums text-white shadow-xl transition-opacity duration-150 ${
+            className={`pointer-events-none absolute -top-7 z-20 -translate-x-1/2 rounded border border-[#2C2C34] bg-[#1C1C21] px-1.5 py-0.5 font-mono text-[10.5px] tabular-nums text-[#F2EFE9] transition-opacity duration-150 ${
               scrubbing ? 'opacity-100' : 'opacity-0 group-hover/timeline:opacity-100'
             }`}
             style={{ left: '0%' }}
@@ -387,16 +378,16 @@ export function TransportBar() {
 
         <span
           ref={durationTimeRef}
-          className="w-11 shrink-0 font-mono text-[11.5px] font-semibold tabular-nums text-slate-400"
+          className="w-11 shrink-0 font-mono text-[11.5px] tabular-nums text-[#9A968E]"
         >
           00:00
         </span>
 
-        <div className="mx-0.5 hidden h-6 w-px bg-white/[0.08] sm:block" />
+        <div className="mx-0.5 hidden h-5 w-px bg-[#26262C] sm:block" />
 
         {/* Hype reactions */}
         <div
-          className="flex shrink-0 items-center gap-1.5"
+          className="flex shrink-0 items-center gap-1"
           role="group"
           aria-label="Send hype reaction (H for burst)"
         >
@@ -405,22 +396,22 @@ export function TransportBar() {
               key={r.emoji}
               type="button"
               onClick={() => triggerHype(r.emoji, r.label, r.color)}
-              title={`Send ${r.label} hype (H for burst)`}
+              title={`Send ${r.label} (H for burst)`}
               aria-label={`Send ${r.label} hype`}
-              className={`flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-base leading-none transition hover:-translate-y-0.5 active:scale-90 ${r.ring}`}
+              className="flex h-7 w-7 items-center justify-center rounded-md border border-[#26262C] bg-[#1C1C21] text-sm leading-none transition-colors hover:border-[#3A3A44] active:scale-95"
             >
               <span aria-hidden="true">{r.emoji}</span>
             </button>
           ))}
         </div>
 
-        <div className="mx-0.5 hidden h-6 w-px bg-white/[0.08] sm:block" />
+        <div className="mx-0.5 hidden h-5 w-px bg-[#26262C] sm:block" />
 
-        {/* Record cluster (sits on the timeline row, DAW-style) */}
-        <div className="flex shrink-0 items-center gap-2">
+        {/* Record cluster */}
+        <div className="flex shrink-0 items-center gap-1.5">
           {mixSupported && (
             <div
-              className="flex items-center rounded-xl border border-white/[0.08] bg-white/[0.03] p-0.5"
+              className="flex items-center rounded-md border border-[#26262C] bg-[#0C0C0E] p-0.5"
               role="group"
               aria-label="Recording mode"
             >
@@ -440,15 +431,13 @@ export function TransportBar() {
                           : 'Record vocals only'
                     }
                     aria-pressed={active}
-                    className={`rounded-[9px] px-2 py-1.5 text-[10.5px] font-bold transition disabled:cursor-not-allowed ${
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors disabled:cursor-not-allowed ${
                       active
-                        ? mode === 'mix'
-                          ? 'bg-violet-500/30 text-violet-100 shadow-[inset_0_0_0_1px_rgba(167,139,250,0.4)]'
-                          : 'bg-white/[0.1] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.15)]'
-                        : 'text-slate-500 hover:text-slate-200 disabled:opacity-50'
+                        ? 'bg-[#222228] text-[#F2EFE9]'
+                        : 'text-[#9A968E] hover:text-[#F2EFE9] disabled:opacity-50'
                     }`}
                   >
-                    {mode === 'mix' ? 'Vocals+Song' : 'Vocals'}
+                    {mode === 'mix' ? 'Vocals + song' : 'Vocals'}
                   </button>
                 );
               })}
@@ -458,28 +447,25 @@ export function TransportBar() {
           <button
             type="button"
             onClick={() => void handleRecordClick()}
-            title={isRecording ? 'Stop recording & review take' : 'Record your performance'}
+            title={isRecording ? 'Stop recording and review take' : 'Record your performance'}
             aria-pressed={isRecording}
-            className={`flex h-9 items-center gap-2 rounded-xl border px-3.5 text-xs font-black tracking-wide transition active:scale-95 ${
+            className={`flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12px] font-semibold transition-colors active:scale-95 ${
               isRecording
-                ? 'border-rose-400/70 bg-gradient-to-r from-rose-600 to-rose-500 text-white shadow-[0_0_26px_rgba(244,63,94,0.55)] hover:brightness-110'
-                : 'border-rose-500/40 bg-rose-500/10 text-rose-200 hover:border-rose-400/70 hover:bg-rose-500/20 hover:text-white'
+                ? 'border-[#E5484D] bg-[#E5484D] text-[#0C0C0E] hover:bg-[#ef5d62]'
+                : 'border-[#E5484D]/45 bg-[#E5484D]/12 text-[#F2EFE9] hover:bg-[#E5484D]/22'
             }`}
           >
             {isRecording ? (
               <>
-                <Square className="h-3.5 w-3.5" fill="currentColor" />
+                <Square className="h-3 w-3" fill="currentColor" />
                 <span>Stop</span>
-                <span className="font-mono text-[11px] font-semibold tabular-nums text-rose-100">
+                <span className="font-mono text-[11px] tabular-nums">
                   {formatTime(recordElapsed)}
                 </span>
               </>
             ) : (
               <>
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="absolute inline-flex h-full w-full rounded-full bg-rose-500 opacity-60" />
-                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-rose-500" />
-                </span>
+                <span className="h-2 w-2 rounded-full bg-[#E5484D]" />
                 <span>Record</span>
               </>
             )}
@@ -487,9 +473,9 @@ export function TransportBar() {
         </div>
       </div>
 
-      {/* Row 2: transport | quick mixer | shortcut hints */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-4 pb-3 pt-1.5 sm:px-5">
-        {/* Transport cluster */}
+      {/* Row 2: transport | mixer | shortcuts */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 pb-2.5 pt-1 sm:px-5">
+        {/* Transport */}
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -497,9 +483,9 @@ export function TransportBar() {
             disabled={!hasTrack}
             title="Restart song"
             aria-label="Restart song"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-slate-300 transition hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#26262C] bg-[#1C1C21] text-[#9A968E] transition-colors hover:border-[#3A3A44] hover:text-[#F2EFE9] disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <RotateCcw className="h-4 w-4" />
+            <RotateCcw className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -508,14 +494,12 @@ export function TransportBar() {
             disabled={!hasTrack}
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            className={`flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-fuchsia-500 via-violet-500 to-indigo-500 text-white shadow-[0_8px_26px_rgba(168,85,247,0.5)] ring-1 ring-white/20 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 disabled:shadow-none ${
-              isPlaying ? 'ring-fuchsia-300/50' : ''
-            }`}
+            className="flex h-9 w-9 items-center justify-center rounded-md bg-[#F5A623] text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-95 disabled:cursor-not-allowed disabled:opacity-35"
           >
             {isPlaying ? (
-              <Pause className="h-5 w-5" fill="currentColor" />
+              <Pause className="h-4 w-4" fill="currentColor" />
             ) : (
-              <Play className="ml-0.5 h-5 w-5" fill="currentColor" />
+              <Play className="ml-0.5 h-4 w-4" fill="currentColor" />
             )}
           </button>
 
@@ -525,33 +509,31 @@ export function TransportBar() {
             disabled={queueLength === 0}
             title={queueLength === 0 ? 'Queue is empty' : 'Skip to next in queue'}
             aria-label="Skip to next in queue"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-slate-300 transition hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#26262C] bg-[#1C1C21] text-[#9A968E] transition-colors hover:border-[#3A3A44] hover:text-[#F2EFE9] disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <SkipForward className="h-4 w-4" />
+            <SkipForward className="h-3.5 w-3.5" />
           </button>
 
           <button
             type="button"
             onClick={() => setResultsOpen(true)}
             disabled={!hasTrack}
-            title="Finish song & view results"
+            title="Finish song and view results"
             aria-label="Finish song and view results"
-            className="flex h-9 items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-2.5 text-[11.5px] font-semibold text-slate-300 transition hover:border-amber-300/50 hover:bg-amber-400/10 hover:text-amber-100 disabled:cursor-not-allowed disabled:opacity-35"
+            className="flex h-8 items-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] px-2.5 text-[12px] font-medium text-[#9A968E] transition-colors hover:border-[#3A3A44] hover:text-[#F2EFE9] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <Flag className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Finish</span>
           </button>
         </div>
 
-        <div className="hidden h-8 w-px bg-white/[0.07] sm:block" />
+        <div className="hidden h-6 w-px bg-[#26262C] sm:block" />
 
-        {/* Quick Mixer */}
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-x-3 gap-y-1.5">
+        {/* Mixer */}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
           <label className="flex items-center gap-2" title="Music volume">
-            <Volume2 className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
-            <span className="hidden text-[10px] font-bold uppercase tracking-wider text-slate-500 2xl:inline">
-              Music
-            </span>
+            <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#9A968E]" />
+            <span className="hidden text-[12px] text-[#9A968E] 2xl:inline">Music</span>
             <input
               type="range"
               min={0}
@@ -560,18 +542,16 @@ export function TransportBar() {
               value={musicVolume}
               onChange={(e) => setMusicVolume(Number(e.target.value))}
               aria-label="Music volume"
-              className="h-1.5 w-14 cursor-pointer accent-cyan-400 sm:w-16 xl:w-20 2xl:w-24"
+              className="h-1.5 w-16 cursor-pointer accent-[#F5A623] sm:w-20 xl:w-24"
             />
-            <span className="w-8 font-mono text-[10.5px] font-semibold tabular-nums text-slate-300">
+            <span className="w-8 font-mono text-[11px] tabular-nums text-[#F2EFE9]">
               {musicVolume}%
             </span>
           </label>
 
           <label className="flex items-center gap-2" title="Vocal volume">
-            <Mic className="h-3.5 w-3.5 shrink-0 text-fuchsia-300" />
-            <span className="hidden text-[10px] font-bold uppercase tracking-wider text-slate-500 2xl:inline">
-              Vocal
-            </span>
+            <Mic className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+            <span className="hidden text-[12px] text-[#9A968E] 2xl:inline">Vocal</span>
             <input
               type="range"
               min={0}
@@ -580,56 +560,56 @@ export function TransportBar() {
               value={vocalPct}
               onChange={(e) => setVocalFx({ vocalVolume: Number(e.target.value) / 100 }, false)}
               aria-label="Vocal volume"
-              className="h-1.5 w-14 cursor-pointer accent-fuchsia-400 sm:w-16 xl:w-20 2xl:w-24"
+              className="h-1.5 w-16 cursor-pointer accent-[#F5A623] sm:w-20 xl:w-24"
             />
-            <span className="w-9 font-mono text-[10.5px] font-semibold tabular-nums text-slate-300">
+            <span className="w-9 font-mono text-[11px] tabular-nums text-[#F2EFE9]">
               {vocalPct}%
             </span>
           </label>
 
           {/* Mini Mic VU */}
           <div className="hidden items-center gap-2 md:flex" title="Live microphone level">
-            <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              <span ref={vuDotRef} className="h-1.5 w-1.5 rounded-full bg-slate-600" />
+            <span className="flex items-center gap-1.5 text-[11.5px] text-[#9A968E]">
+              <span ref={vuDotRef} className="h-1.5 w-1.5 rounded-full bg-[#3A3A44]" />
               Mic
             </span>
-            <div className="relative h-2 w-16 overflow-hidden rounded-full border border-white/[0.06] bg-black/50 xl:w-20 2xl:w-24">
+            <div className="relative h-1.5 w-16 overflow-hidden rounded-full bg-[#0C0C0E] ring-1 ring-[#26262C] xl:w-20 2xl:w-24">
               <div
                 ref={vuFillRef}
-                className="h-full w-full origin-left rounded-full bg-gradient-to-r from-emerald-400 via-lime-300 via-45% to-amber-400 to-80% to-rose-500"
+                className="h-full w-full origin-left rounded-full bg-gradient-to-r from-[#34D399] via-[#F5A623] to-[#E5484D]"
                 style={{ transform: 'scaleX(0)' }}
               />
               <div
                 ref={vuPeakRef}
-                className="absolute top-0 h-full w-0.5 bg-white/80"
+                className="absolute top-0 h-full w-0.5 bg-[#F2EFE9]"
                 style={{ left: '0%', opacity: 0 }}
               />
             </div>
           </div>
         </div>
 
-        {/* Keyboard shortcut hints */}
-        <div className="ml-auto hidden items-center gap-3 pl-2 text-[10px] font-medium text-slate-500 min-[1800px]:flex">
+        {/* Keyboard shortcuts */}
+        <div className="ml-auto hidden items-center gap-3 pl-2 text-[11px] text-[#625F59] min-[1800px]:flex">
           <span className="flex items-center gap-1">
-            <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 py-0.5 font-mono text-[9.5px] text-slate-300">
+            <kbd className="rounded border border-[#26262C] bg-[#1C1C21] px-1 py-0.5 font-mono text-[10px] text-[#9A968E]">
               Space
             </kbd>
             Play
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 py-0.5 font-mono text-[9.5px] text-slate-300">
+            <kbd className="rounded border border-[#26262C] bg-[#1C1C21] px-1 py-0.5 font-mono text-[10px] text-[#9A968E]">
               M
             </kbd>
             Mute
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 py-0.5 font-mono text-[9.5px] text-slate-300">
+            <kbd className="rounded border border-[#26262C] bg-[#1C1C21] px-1 py-0.5 font-mono text-[10px] text-[#9A968E]">
               H
             </kbd>
             Hype
           </span>
           <span className="flex items-center gap-1">
-            <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 py-0.5 font-mono text-[9.5px] text-slate-300">
+            <kbd className="rounded border border-[#26262C] bg-[#1C1C21] px-1 py-0.5 font-mono text-[10px] text-[#9A968E]">
               C
             </kbd>
             Clean

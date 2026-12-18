@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Minus, Music2, Plus, Search } from 'lucide-react';
 import { telemetryBuffer } from '../audio/telemetry';
+import { saveLyricsToStorage } from '../lyrics/lrclibClient';
 import { useAppStore } from '../store/useAppStore';
 import type { LrcLine } from '../types';
 
@@ -38,6 +39,22 @@ function formatOffset(offsetMs: number): string {
   return `${sign}${secs.toFixed(1)}s`;
 }
 
+/**
+ * Parse a typed offset string into milliseconds.
+ * Accepts seconds by default (e.g. "5", "-3.5", "+12.2s") or explicit ms ("-450ms").
+ */
+function parseTypedOffsetMs(raw: string): number | null {
+  const trimmed = raw.trim().toLowerCase().replace(/−/g, '-');
+  if (!trimmed) return null;
+  if (trimmed.endsWith('ms')) {
+    const num = Number(trimmed.slice(0, -2).trim());
+    return Number.isFinite(num) ? Math.round(num) : null;
+  }
+  const secStr = trimmed.endsWith('s') ? trimmed.slice(0, -1).trim() : trimmed;
+  const num = Number(secStr);
+  return Number.isFinite(num) ? Math.round(num * 1000) : null;
+}
+
 interface ActiveLineState {
   lines: LrcLine[];
   index: number;
@@ -56,6 +73,36 @@ export function LyricsOverlay() {
   const stageLayout = useAppStore((s) => s.stageLayout);
   const setLyricsOffsetMs = useAppStore((s) => s.setLyricsOffsetMs);
   const setLyricsModalOpen = useAppStore((s) => s.setLyricsModalOpen);
+
+  const [editingOffset, setEditingOffset] = useState(false);
+  const [offsetDraft, setOffsetDraft] = useState('');
+  const offsetInputRef = useRef<HTMLInputElement | null>(null);
+
+  const applyAndSaveOffset = (nextMs: number) => {
+    const clamped = Math.max(-60000, Math.min(60000, Math.round(nextMs)));
+    setLyricsOffsetMs(clamped);
+    if (lyrics) {
+      saveLyricsToStorage({ ...lyrics, userOffsetMs: clamped });
+    }
+  };
+
+  const startEditingOffset = () => {
+    if (!lyrics) return;
+    setOffsetDraft((userOffsetMs / 1000).toFixed(1));
+    setEditingOffset(true);
+    window.requestAnimationFrame(() => {
+      offsetInputRef.current?.focus();
+      offsetInputRef.current?.select();
+    });
+  };
+
+  const commitOffsetDraft = () => {
+    const parsed = parseTypedOffsetMs(offsetDraft);
+    if (parsed !== null) {
+      applyAndSaveOffset(parsed);
+    }
+    setEditingOffset(false);
+  };
 
   // Mirror the stage's pitch-highway placement so lyrics always sit clear of it:
   // - theater: highway sits directly beneath the framed video → lyrics overlay the lower video edge
@@ -165,24 +212,22 @@ export function LyricsOverlay() {
             {currentLine ? (
               <>
                 <p
-                  className={`mx-auto max-w-[54rem] text-balance font-black leading-tight tracking-tight ${
+                  className={`font-display mx-auto max-w-[54rem] text-balance font-extrabold leading-tight tracking-[-0.02em] text-[#F2EFE9] [text-shadow:0_2px_12px_rgba(0,0,0,0.95)] ${
                     compactLyrics
                       ? 'text-xl sm:text-2xl md:text-[2rem]'
                       : 'text-2xl sm:text-3xl md:text-[2.6rem] md:leading-[1.12]'
                   }`}
                 >
-                  <span className="bg-gradient-to-r from-white via-violet-100 to-cyan-100 bg-clip-text text-transparent [filter:drop-shadow(0_2px_3px_rgba(0,0,0,0.98))_drop-shadow(0_0_22px_rgba(145,70,255,0.6))]">
-                    {currentLine.text}
-                  </span>
+                  {currentLine.text}
                 </p>
                 <div
-                  className={`mx-auto h-[3px] overflow-hidden rounded-full bg-white/10 shadow-[0_1px_3px_rgba(0,0,0,0.6)] ${
-                    compactLyrics ? 'mt-1 w-24 sm:w-32' : 'mt-1.5 w-28 sm:w-36'
+                  className={`mx-auto h-[2px] overflow-hidden rounded-full bg-white/15 ${
+                    compactLyrics ? 'mt-1.5 w-24 sm:w-32' : 'mt-2 w-28 sm:w-36'
                   }`}
                 >
                   <div
                     ref={progressRef}
-                    className="h-full w-full origin-left rounded-full bg-gradient-to-r from-fuchsia-400 via-violet-300 to-cyan-300 shadow-[0_0_10px_rgba(192,38,211,0.8)]"
+                    className="h-full w-full origin-left rounded-full bg-[#F5A623]"
                     style={{ transform: 'scaleX(0)' }}
                   />
                 </div>
@@ -246,47 +291,74 @@ export function LyricsOverlay() {
 
       {/* Compact floating controls pill */}
       {!cleanStageMode && (
-        <div className="pointer-events-auto mt-2.5 inline-flex items-center gap-0.5 rounded-full border border-white/10 bg-[#0a0b1e]/82 p-1 pl-3 text-[11px] font-semibold text-slate-200 shadow-[0_10px_36px_rgba(0,0,0,0.5)] backdrop-blur-xl">
-          <span className="mr-1 whitespace-nowrap" title="Lyrics sync offset">
-            <span className="text-slate-400">Sync: </span>
-            <span
-              className={`font-mono tabular-nums ${
-                userOffsetMs === 0 ? 'text-slate-300' : 'text-cyan-200'
-              }`}
-            >
-              {formatOffset(userOffsetMs)}
-            </span>
+        <div className="pointer-events-auto mt-2.5 inline-flex items-center gap-0.5 rounded-lg border border-[#26262C] bg-[#141417]/95 p-1 pl-2.5 text-[11.5px] font-medium text-[#F2EFE9]">
+          <span className="mr-1 inline-flex items-center whitespace-nowrap" title="Click to type lyrics sync offset (seconds or e.g. 500ms)">
+            <span className="text-[#9A968E]">Sync&nbsp;</span>
+            {editingOffset ? (
+              <input
+                ref={offsetInputRef}
+                type="text"
+                inputMode="decimal"
+                value={offsetDraft}
+                onChange={(e) => setOffsetDraft(e.target.value)}
+                onBlur={commitOffsetDraft}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitOffsetDraft();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingOffset(false);
+                  }
+                }}
+                aria-label="Type lyrics sync offset in seconds (or ms)"
+                placeholder="0.0s"
+                className="w-16 rounded border border-[#F5A623] bg-[#0C0C0E] px-1.5 py-0.5 text-center font-mono text-[11px] font-semibold tabular-nums text-[#F2EFE9] outline-none"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={startEditingOffset}
+                disabled={!lyrics}
+                title="Click to type exact offset in seconds (e.g. -8.5 or 12)"
+                className={`rounded px-1 py-0.5 font-mono tabular-nums transition-colors hover:bg-[#222228] disabled:cursor-not-allowed disabled:opacity-50 ${
+                  userOffsetMs === 0 ? 'text-[#9A968E]' : 'text-[#F5A623]'
+                }`}
+              >
+                {formatOffset(userOffsetMs)}
+              </button>
+            )}
           </span>
           <button
             type="button"
-            onClick={() => setLyricsOffsetMs(userOffsetMs - 100)}
+            onClick={() => applyAndSaveOffset(userOffsetMs - 100)}
             disabled={!lyrics}
             title="Lyrics offset -100ms"
             aria-label="Decrease lyrics offset by 100 milliseconds"
-            className="inline-flex h-6 items-center gap-0.5 rounded-full px-1.5 font-mono text-[10px] font-bold text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 font-mono text-[10.5px] text-[#9A968E] transition-colors hover:bg-[#222228] hover:text-[#F2EFE9] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <Minus className="h-3 w-3" aria-hidden="true" />
             100ms
           </button>
           <button
             type="button"
-            onClick={() => setLyricsOffsetMs(userOffsetMs + 100)}
+            onClick={() => applyAndSaveOffset(userOffsetMs + 100)}
             disabled={!lyrics}
             title="Lyrics offset +100ms"
             aria-label="Increase lyrics offset by 100 milliseconds"
-            className="inline-flex h-6 items-center gap-0.5 rounded-full px-1.5 font-mono text-[10px] font-bold text-slate-300 transition hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            className="inline-flex h-6 items-center gap-0.5 rounded px-1.5 font-mono text-[10.5px] text-[#9A968E] transition-colors hover:bg-[#222228] hover:text-[#F2EFE9] disabled:cursor-not-allowed disabled:opacity-35"
           >
             <Plus className="h-3 w-3" aria-hidden="true" />
             100ms
           </button>
-          <span className="mx-1 h-4 w-px bg-white/10" aria-hidden="true" />
+          <span className="mx-1 h-4 w-px bg-[#26262C]" aria-hidden="true" />
           <button
             type="button"
             onClick={() => setLyricsModalOpen(true)}
             title="Search or paste lyrics (LRC)"
-            className="inline-flex h-6 items-center gap-1 rounded-full bg-gradient-to-r from-violet-500 to-fuchsia-500 px-2.5 text-[10.5px] font-bold text-white shadow-[0_0_14px_rgba(145,70,255,0.45)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+            className="inline-flex h-6 items-center gap-1 rounded bg-[#222228] px-2.5 text-[11px] font-medium text-[#F2EFE9] transition-colors hover:bg-[#2C2C34]"
           >
-            <Music2 className="h-3 w-3" aria-hidden="true" />
+            <Music2 className="h-3 w-3 text-[#F5A623]" aria-hidden="true" />
             Lyrics
           </button>
         </div>

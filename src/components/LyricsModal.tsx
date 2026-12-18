@@ -20,12 +20,24 @@ import {
 } from '../lyrics/lrclibClient';
 import type { LrclibCandidate, LyricsDoc } from '../types';
 
-const OFFSET_LIMIT_MS = 15000;
-const SLIDER_RANGE_MS = 5000;
+const OFFSET_LIMIT_MS = 60000;
+const SLIDER_RANGE_MS = 15000;
 const MAX_VISIBLE_RESULTS = 12;
 
 function clampOffset(value: number): number {
   return Math.max(-OFFSET_LIMIT_MS, Math.min(OFFSET_LIMIT_MS, Math.round(value)));
+}
+
+function parseTypedOffsetMs(raw: string): number | null {
+  const trimmed = raw.trim().toLowerCase().replace(/−/g, '-');
+  if (!trimmed) return null;
+  if (trimmed.endsWith('ms')) {
+    const num = Number(trimmed.slice(0, -2).trim());
+    return Number.isFinite(num) ? clampOffset(num) : null;
+  }
+  const secStr = trimmed.endsWith('s') ? trimmed.slice(0, -1).trim() : trimmed;
+  const num = Number(secStr);
+  return Number.isFinite(num) ? clampOffset(num * 1000) : null;
 }
 
 function formatOffset(ms: number): string {
@@ -81,6 +93,8 @@ export function LyricsModal() {
   const [manualError, setManualError] = useState<string | null>(null);
 
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [offsetInput, setOffsetInput] = useState('0.0');
+  const [offsetInputFocused, setOffsetInputFocused] = useState(false);
 
   const trackKey = currentTrack ? `${currentTrack.id}:${currentTrack.videoId}` : '';
 
@@ -127,6 +141,21 @@ export function LyricsModal() {
 
   const hasTrack = Boolean(currentTrack);
   const currentOffset = lyrics?.userOffsetMs ?? 0;
+
+  useEffect(() => {
+    if (!offsetInputFocused) {
+      setOffsetInput((currentOffset / 1000).toFixed(2).replace(/\.00$/, '.0'));
+    }
+  }, [currentOffset, offsetInputFocused]);
+
+  const handleOffsetInputSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = parseTypedOffsetMs(offsetInput);
+    if (parsed !== null) {
+      applyOffset(parsed);
+      setOffsetInput((parsed / 1000).toFixed(2).replace(/\.00$/, '.0'));
+    }
+  };
   const timedLineCount = lyrics?.lines.length ?? 0;
   const hasPlain = Boolean(lyrics?.plainLyrics && lyrics.plainLyrics.trim());
   const hasAnyLyrics = Boolean(lyrics && (timedLineCount > 0 || hasPlain || lyrics.rawLrc.trim()));
@@ -647,8 +676,46 @@ export function LyricsModal() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5">
-                  {[-500, -100, 100, 500].map((delta) => (
+                <form onSubmit={handleOffsetInputSubmit} className="mb-2.5 flex items-center gap-2">
+                  <label htmlFor="voxstage-offset-input" className="text-[11px] font-semibold text-slate-400">
+                    Exact offset:
+                  </label>
+                  <div className="relative flex-1">
+                    <input
+                      id="voxstage-offset-input"
+                      type="text"
+                      inputMode="decimal"
+                      value={offsetInput}
+                      disabled={!lyrics}
+                      onFocus={() => setOffsetInputFocused(true)}
+                      onBlur={() => {
+                        setOffsetInputFocused(false);
+                        const parsed = parseTypedOffsetMs(offsetInput);
+                        if (parsed !== null) {
+                          applyOffset(parsed);
+                        } else {
+                          setOffsetInput((currentOffset / 1000).toFixed(2).replace(/\.00$/, '.0'));
+                        }
+                      }}
+                      onChange={(e) => setOffsetInput(e.target.value)}
+                      placeholder="e.g. -8.5 or 12 or -450ms"
+                      className="h-8 w-full rounded-lg border border-white/12 bg-black/40 px-2.5 pr-9 font-mono text-[12px] font-bold tabular-nums text-white outline-none transition placeholder:font-sans placeholder:font-normal placeholder:text-slate-600 focus:border-fuchsia-400/60 focus:ring-2 focus:ring-fuchsia-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                    />
+                    <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] font-semibold text-slate-500">
+                      sec
+                    </span>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!lyrics}
+                    className="h-8 shrink-0 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-3 text-[11px] font-bold text-fuchsia-100 transition hover:bg-fuchsia-500/25 disabled:cursor-not-allowed disabled:opacity-35"
+                  >
+                    Apply
+                  </button>
+                </form>
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  {[-5000, -500, -100, 100, 500, 5000].map((delta) => (
                     <button
                       key={delta}
                       type="button"
@@ -657,13 +724,15 @@ export function LyricsModal() {
                       title={`Shift the lyric clock by ${delta > 0 ? '+' : ''}${delta} ms (${
                         delta > 0 ? 'positive pulls lyrics earlier' : 'negative pushes lyrics later'
                       })`}
-                      className={`h-8 rounded-lg border text-[11.5px] font-bold tabular-nums transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-35 ${
+                      className={`h-8 rounded-lg border text-[11px] font-bold tabular-nums transition active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-35 ${
                         delta < 0
                           ? 'border-cyan-400/20 bg-cyan-400/[0.07] text-cyan-200 hover:border-cyan-300/55 hover:bg-cyan-400/15 hover:text-white'
                           : 'border-fuchsia-400/20 bg-fuchsia-400/[0.07] text-fuchsia-200 hover:border-fuchsia-300/55 hover:bg-fuchsia-400/15 hover:text-white'
                       }`}
                     >
-                      {delta > 0 ? `+${delta}ms` : `${delta}ms`}
+                      {Math.abs(delta) >= 1000
+                        ? `${delta > 0 ? '+' : ''}${delta / 1000}s`
+                        : `${delta > 0 ? '+' : ''}${delta}ms`}
                     </button>
                   ))}
                 </div>

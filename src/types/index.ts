@@ -69,7 +69,7 @@ export interface VocalFxParams {
 
   // Reverb & Delay
   reverbWet: number; // 0 .. 1
-  reverbDecaySec: number; // 0.3 .. 3.5
+  reverbDecaySec: number; // 0.3 .. 6.0 (large plate RT60)
   delayWet: number; // 0 .. 1
   delayTimeMs: number; // 50 .. 350
   delayFeedback: number; // 0 .. 0.6
@@ -177,4 +177,34 @@ export interface PitchTelemetryFrame {
   voiced: boolean;
   gateOpen: boolean;
   pitchRatio: number;
+}
+
+export type DetectedScaleId = 'major' | 'minor';
+
+export interface KeyCandidate {
+  keyRoot: number; // 0 = C .. 11 = B
+  scale: DetectedScaleId;
+  correlation: number; // Pearson r in [-1, 1]
+  confidence: number; // 0 .. 1
+}
+
+export type KeyDetectorStatus =
+  | 'idle'
+  | 'requesting'
+  | 'listening'
+  | 'error'
+  | 'unsupported';
+
+export interface KeyDetectionState {
+  status: KeyDetectorStatus;
+  error: string | null;
+  autoApply: boolean;
+  detectedKeyRoot: number | null;
+  detectedScale: DetectedScaleId | null;
+  confidence: number; // 0 .. 1
+  candidates: KeyCandidate[]; // top 3
+  isStable: boolean;
+  hasSignal: boolean;
+  framesAnalyzed: number;
+  lastAutoAppliedKey: string | null;
 }

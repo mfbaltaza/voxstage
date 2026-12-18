@@ -7,9 +7,9 @@
  *   MediaStreamSource -> InputGain -> HighPass(80 Hz) -> AutotuneProcessor (AudioWorklet)
  *     -> LowShelf(180 Hz) -> Peaking(2.5 kHz, Q 1.1) -> HighShelf(8 kHz)
  *     -> DynamicsCompressor
- *          -> DryGain -----------------------------\
- *          -> ReverbSendGain -> ConvolverNode ------> VocalMasterGain -> AnalyserNode(fft 128)
- *          -> DelaySendGain -> DelayNode -> (DelayFeedbackGain loop)   |
+ *          -> DryGain ----------------------------------\
+ *          -> ReverbSendGain -> ReverbHPF(150 Hz) -> ConvolverNode -> ReverbToneShelf -> VocalMasterGain -> AnalyserNode(fft 128)
+ *          -> DelaySendGain -> DelayNode -> (DelayFeedbackGain loop)                  |
  *                                                     |                +-> MonitorGain -> destination (muted by default)
  *                                                     |                +-> RecordDestination (MediaStreamAudioDestinationNode)
  *
@@ -28,8 +28,13 @@ const WORKLET_NAME = 'autotune-processor';
 const WORKLET_MODULE_PATH = 'worklets/autotune-processor.js';
 
 const MAX_REVERB_DECAY_REGENERATION_DELTA_SEC = 0.1;
-const REVERB_PRE_DELAY_MS = 22;
-const REVERB_DAMPING_HZ = 5600;
+const MIN_REVERB_DECAY_SEC = 0.3;
+const MAX_REVERB_DECAY_SEC = 6.0;
+const REVERB_PRE_DELAY_MS = 28;
+const REVERB_DAMPING_HZ = 6200;
+const REVERB_SEND_HIGHPASS_HZ = 150;
+const REVERB_TONE_SHELF_HZ = 6500;
+const REVERB_TONE_SHELF_DB = -2.0;
 
 /** Config payload posted to the AudioWorklet (and passed via processorOptions on creation). */
 export interface AutotuneWorkletConfig {
@@ -192,7 +197,9 @@ export class AudioEngine {
   private compressor: DynamicsCompressorNode | null = null;
   private dryGain: GainNode | null = null;
   private reverbSend: GainNode | null = null;
+  private reverbSendHighPass: BiquadFilterNode | null = null;
   private convolver: ConvolverNode | null = null;
+  private reverbToneShelf: BiquadFilterNode | null = null;
   private delaySend: GainNode | null = null;
   private delayNode: DelayNode | null = null;
   private delayFeedback: GainNode | null = null;
@@ -661,7 +668,11 @@ export class AudioEngine {
     const reverbWet = clamp(finiteOr(fx.reverbWet, 0.18), 0, 1);
     glide(this.reverbSend?.gain, reverbWet);
 
-    const decay = clamp(finiteOr(fx.reverbDecaySec, 1.2), 0.3, 3.5);
+    const decay = clamp(
+      finiteOr(fx.reverbDecaySec, 1.2),
+      MIN_REVERB_DECAY_SEC,
+      MAX_REVERB_DECAY_SEC
+    );
     if (
       this.convolver &&
       reverbWet > 0.001 &&
@@ -747,8 +758,22 @@ export class AudioEngine {
     const reverbSend = ctx.createGain();
     reverbSend.gain.value = 0; // ramped to reverbWet by applyFxInternal
 
+    // Keep low-end out of the plate (and its convolver memory) for a clear vocal.
+    const reverbSendHighPass = ctx.createBiquadFilter();
+    reverbSendHighPass.type = 'highpass';
+    reverbSendHighPass.frequency.value = REVERB_SEND_HIGHPASS_HZ;
+    reverbSendHighPass.Q.value = 0.707;
+
     const convolver = ctx.createConvolver();
-    convolver.normalize = true;
+    // The generated plate IR is already energy-normalised (sum h^2 == 1), so
+    // raw convolution keeps wet loudness consistent across decay times.
+    convolver.normalize = false;
+
+    // Gentle return tone shaping: silky top end on the plate wash.
+    const reverbToneShelf = ctx.createBiquadFilter();
+    reverbToneShelf.type = 'highshelf';
+    reverbToneShelf.frequency.value = REVERB_TONE_SHELF_HZ;
+    reverbToneShelf.gain.value = REVERB_TONE_SHELF_DB;
 
     const delaySend = ctx.createGain();
     delaySend.gain.value = 0;
@@ -786,10 +811,12 @@ export class AudioEngine {
     compressor.connect(dryGain);
     dryGain.connect(masterGain);
 
-    // Reverb path
+    // Reverb path: send -> 150 Hz high-pass -> large plate convolver -> tone shelf -> master
     compressor.connect(reverbSend);
-    reverbSend.connect(convolver);
-    convolver.connect(masterGain);
+    reverbSend.connect(reverbSendHighPass);
+    reverbSendHighPass.connect(convolver);
+    convolver.connect(reverbToneShelf);
+    reverbToneShelf.connect(masterGain);
 
     // Delay path (with feedback loop)
     compressor.connect(delaySend);
@@ -814,7 +841,9 @@ export class AudioEngine {
     this.compressor = compressor;
     this.dryGain = dryGain;
     this.reverbSend = reverbSend;
+    this.reverbSendHighPass = reverbSendHighPass;
     this.convolver = convolver;
+    this.reverbToneShelf = reverbToneShelf;
     this.delaySend = delaySend;
     this.delayNode = delayNode;
     this.delayFeedback = delayFeedback;
@@ -824,10 +853,19 @@ export class AudioEngine {
     this.recordDest = recordDest;
 
     // Initial reverb impulse (force regeneration on the first applyFxInternal pass).
-    this.lastReverbDecaySec = clamp(finiteOr(fx.reverbDecaySec, 1.2), 0.3, 3.5);
+    this.lastReverbDecaySec = clamp(
+      finiteOr(fx.reverbDecaySec, 1.2),
+      MIN_REVERB_DECAY_SEC,
+      MAX_REVERB_DECAY_SEC
+    );
     const wet = clamp(finiteOr(fx.reverbWet, 0.18), 0, 1);
     const decay = this.lastReverbDecaySec;
-    convolver.buffer = createReverbImpulseResponse(ctx, wet > 0.001 ? decay : 1.6, REVERB_PRE_DELAY_MS, REVERB_DAMPING_HZ);
+    convolver.buffer = createReverbImpulseResponse(
+      ctx,
+      wet > 0.001 ? decay : 1.6,
+      REVERB_PRE_DELAY_MS,
+      REVERB_DAMPING_HZ
+    );
     if (wet <= 0.001) {
       // Nothing audible yet — remember the real decay so it is built once reverb is raised.
       this.lastReverbDecaySec = -1;
@@ -888,7 +926,9 @@ export class AudioEngine {
       this.compressor,
       this.dryGain,
       this.reverbSend,
+      this.reverbSendHighPass,
       this.convolver,
+      this.reverbToneShelf,
       this.delaySend,
       this.delayNode,
       this.delayFeedback,
@@ -926,7 +966,9 @@ export class AudioEngine {
     this.compressor = null;
     this.dryGain = null;
     this.reverbSend = null;
+    this.reverbSendHighPass = null;
     this.convolver = null;
+    this.reverbToneShelf = null;
     this.delaySend = null;
     this.delayNode = null;
     this.delayFeedback = null;

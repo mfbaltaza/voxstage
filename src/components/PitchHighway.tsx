@@ -18,21 +18,21 @@ const DEFAULT_CENTER_MIDI = 60; // C4 → default visible range C3–C5 (MIDI 48
 const MIN_CENTER_MIDI = 44;
 const MAX_CENTER_MIDI = 70;
 const RANGE_SEMITONES = 24;
-const CORNER_RADIUS = 22;
+const CORNER_RADIUS = 12;
 
 const COLOR_ON_PITCH = '#34d399';
-const COLOR_CLOSE = '#fbbf24';
-const COLOR_OFF = '#fb7185';
+const COLOR_CLOSE = '#f5a623';
+const COLOR_OFF = '#e5484d';
 
 type Rgb = readonly [number, number, number];
 const RGB_ON_PITCH: Rgb = [52, 211, 153];
-const RGB_CLOSE: Rgb = [251, 191, 36];
-const RGB_OFF: Rgb = [251, 113, 133];
+const RGB_CLOSE: Rgb = [245, 166, 35];
+const RGB_OFF: Rgb = [229, 72, 77];
 
 const FONT_SANS =
-  'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+  '"DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 const FONT_MONO =
-  'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace';
+  '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -254,37 +254,22 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
       roundRectPath(ctx, 0.5, 0.5, width - 1, height - 1, CORNER_RADIUS);
       ctx.clip();
 
-      // ----- Backdrop -----
+      // ----- Backdrop (OLED matte studio display) -----
       const bg = ctx.createLinearGradient(0, 0, 0, height);
-      bg.addColorStop(0, 'rgba(10, 11, 30, 0.94)');
-      bg.addColorStop(0.55, 'rgba(8, 9, 24, 0.92)');
-      bg.addColorStop(1, 'rgba(6, 7, 18, 0.96)');
+      bg.addColorStop(0, 'rgba(18, 18, 22, 0.96)');
+      bg.addColorStop(1, 'rgba(12, 12, 14, 0.98)');
       ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, width, height);
-
-      const amb = ctx.createRadialGradient(
-        playheadX,
-        plotTop,
-        0,
-        playheadX,
-        plotTop,
-        Math.max(width, height) * 0.78
-      );
-      amb.addColorStop(0, 'rgba(145, 70, 255, 0.20)');
-      amb.addColorStop(0.45, 'rgba(34, 211, 238, 0.05)');
-      amb.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = amb;
       ctx.fillRect(0, 0, width, height);
 
       // ----- Pitch lanes -----
       const laneGrad = ctx.createLinearGradient(railW, 0, width, 0);
-      laneGrad.addColorStop(0, 'rgba(145, 70, 255, 0.36)');
-      laneGrad.addColorStop(0.55, 'rgba(34, 211, 238, 0.28)');
-      laneGrad.addColorStop(1, 'rgba(255, 46, 147, 0.22)');
+      laneGrad.addColorStop(0, 'rgba(242, 239, 233, 0.16)');
+      laneGrad.addColorStop(0.7, 'rgba(242, 239, 233, 0.12)');
+      laneGrad.addColorStop(1, 'rgba(242, 239, 233, 0.05)');
       const rootGrad = ctx.createLinearGradient(railW, 0, width, 0);
-      rootGrad.addColorStop(0, 'rgba(196, 181, 253, 0.95)');
-      rootGrad.addColorStop(0.5, 'rgba(145, 70, 255, 0.72)');
-      rootGrad.addColorStop(1, 'rgba(34, 211, 238, 0.64)');
+      rootGrad.addColorStop(0, 'rgba(245, 166, 35, 0.75)');
+      rootGrad.addColorStop(0.75, 'rgba(245, 166, 35, 0.45)');
+      rootGrad.addColorStop(1, 'rgba(245, 166, 35, 0.18)');
 
       const minLane = Math.floor(lowMidi);
       const maxLane = Math.ceil(highMidi);
@@ -298,9 +283,9 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
         const bandTop = Math.max(plotTop, y - laneH / 2);
         const bandBottom = Math.min(plotBottom, y + laneH / 2);
         if (bandBottom > bandTop) {
-          if (isRoot) ctx.fillStyle = 'rgba(145, 70, 255, 0.15)';
-          else if (inScale) ctx.fillStyle = 'rgba(34, 211, 238, 0.055)';
-          else ctx.fillStyle = 'rgba(148, 163, 184, 0.018)';
+          if (isRoot) ctx.fillStyle = 'rgba(245, 166, 35, 0.09)';
+          else if (inScale) ctx.fillStyle = 'rgba(242, 239, 233, 0.025)';
+          else ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
           ctx.fillRect(railW, bandTop, width - railW, bandBottom - bandTop);
         }
 
@@ -727,7 +712,7 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
 
       // ----- Inner border highlight -----
       roundRectPath(ctx, 0.5, 0.5, width - 1, height - 1, CORNER_RADIUS);
-      ctx.strokeStyle = 'rgba(167, 139, 250, 0.24)';
+      ctx.strokeStyle = 'rgba(38, 38, 44, 0.95)';
       ctx.lineWidth = 1;
       ctx.stroke();
 
@@ -747,11 +732,9 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
   const notReady = micStatus !== 'ready';
 
   return (
-    // Fills whatever stage slot the layout gives it (h-full/w-full); all
-    // positioning per stage layout is handled by the parent stage.
     <div
       ref={containerRef}
-      className={`relative h-full w-full overflow-hidden rounded-[22px] bg-[#070812] shadow-[0_20px_60px_rgba(0,0,0,0.55)] ${className}`}
+      className={`relative h-full w-full overflow-hidden rounded-xl bg-[#0F0F12] ${className}`}
     >
       <canvas
         ref={canvasRef}
@@ -762,29 +745,26 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
 
       {notReady && (
         <div className="absolute inset-0 flex items-center justify-center p-4">
-          <div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-violet-400/25 bg-[#0a0b1e]/85 px-6 py-5 text-center shadow-[0_0_60px_rgba(145,70,255,0.3)] backdrop-blur-xl">
-            <div className="relative flex h-12 w-12 items-center justify-center rounded-full border border-violet-300/30 bg-gradient-to-br from-violet-500/35 via-fuchsia-500/20 to-cyan-400/25 text-cyan-100 shadow-[0_0_28px_rgba(145,70,255,0.5)]">
+          <div className="flex max-w-sm flex-col items-center gap-2.5 rounded-xl border border-[#26262C] bg-[#141417]/95 px-6 py-5 text-center">
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#26262C] bg-[#1C1C21] text-[#F5A623]">
               {micStatus === 'connecting' ? (
-                <LoaderCircle className="h-5 w-5 animate-spin" />
+                <LoaderCircle className="h-4.5 w-4.5 animate-spin" />
               ) : micStatus === 'error' ? (
-                <MicOff className="h-5 w-5 text-rose-300" />
+                <MicOff className="h-4.5 w-4.5 text-[#E5484D]" />
               ) : (
-                <Mic className="h-5 w-5" />
-              )}
-              {micStatus === 'idle' && (
-                <span className="absolute inset-0 animate-ping rounded-full border border-fuchsia-400/40" />
+                <Mic className="h-4.5 w-4.5" />
               )}
             </div>
             <div>
-              <p className="text-sm font-extrabold tracking-tight text-white sm:text-base">
-                Connect Mic to Light Up the Pitch Highway
+              <p className="font-display text-[15px] font-bold tracking-tight text-[#F2EFE9]">
+                Connect your microphone
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-slate-300/75 sm:text-[13px]">
+              <p className="mt-1 text-xs leading-relaxed text-[#9A968E]">
                 {micStatus === 'connecting'
                   ? 'Requesting microphone access…'
                   : micStatus === 'error'
-                    ? 'Microphone unavailable. Check browser permissions or pick another input device, then connect again.'
-                    : 'Your live vocal trace and neon autotuned target ribbon will glow here in real time.'}
+                    ? 'Microphone unavailable. Check browser permissions or choose another input device.'
+                    : 'Your live pitch trace and tuned target line will appear here as you sing.'}
               </p>
             </div>
           </div>

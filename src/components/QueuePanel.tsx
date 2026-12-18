@@ -250,24 +250,15 @@ export function QueuePanel() {
   const isBusy = busy !== null;
 
   return (
-    <div className="flex flex-col gap-4 p-3.5 pb-10">
+    <div className="flex flex-col divide-y divide-[#26262C] pb-8">
       {/* ------------------------------------------------------------------ */}
       {/*  Song loader                                                        */}
       {/* ------------------------------------------------------------------ */}
-      <section className="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-gradient-to-br from-violet-500/[0.09] via-white/[0.03] to-fuchsia-500/[0.06] p-3.5 shadow-[0_14px_40px_-24px_rgba(145,70,255,0.6)]">
-        <div
-          className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-fuchsia-500/20 blur-3xl"
-          aria-hidden="true"
-        />
-        <div className="relative flex items-center justify-between gap-2">
+      <section className="px-4 py-4">
+        <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-fuchsia-500 to-violet-600 text-white shadow-[0_0_16px_rgba(217,70,239,0.45)]">
-              <Youtube className="h-4 w-4" />
-            </span>
-            <div className="leading-tight">
-              <h2 className="text-[13px] font-bold tracking-tight text-white">Song Loader</h2>
-              <p className="text-[10.5px] text-slate-400">Any karaoke video on YouTube</p>
-            </div>
+            <Youtube className="h-4 w-4 text-[#F5A623]" />
+            <h2 className="text-[13px] font-semibold text-[#F2EFE9]">Load from YouTube</h2>
           </div>
         </div>
 
@@ -330,7 +321,7 @@ export function QueuePanel() {
               type="submit"
               disabled={isBusy}
               title="Load and play this video now"
-              className="flex h-9 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-fuchsia-500 via-violet-500 to-indigo-500 text-[12px] font-bold text-white shadow-[0_8px_22px_-6px_rgba(168,85,247,0.7)] ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-[#F5A623] text-[12px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy === 'play' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -344,7 +335,7 @@ export function QueuePanel() {
               onClick={() => void submitInput('queue')}
               disabled={isBusy}
               title="Add this video to the Up Next queue"
-              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] text-[12px] font-bold text-slate-200 transition hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex h-8 items-center justify-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] text-[12px] font-medium text-[#F2EFE9] transition-colors hover:border-[#3A3A44] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy === 'queue' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               + Queue
@@ -372,10 +363,10 @@ export function QueuePanel() {
             target="_blank"
             rel="noopener noreferrer"
             title="Open YouTube search for a karaoke version of this song"
-            className="group inline-flex items-center justify-center gap-1.5 rounded-xl border border-cyan-400/20 bg-cyan-400/[0.07] px-2.5 py-2 text-[11.5px] font-semibold text-cyan-200 transition hover:border-cyan-300/50 hover:bg-cyan-400/15 hover:text-white"
+            className="group inline-flex items-center justify-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] px-2.5 py-1.5 text-[12px] font-medium text-[#F2EFE9] transition-colors hover:border-[#3A3A44]"
           >
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Search Karaoke on YouTube ↗</span>
+            <Search className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+            <span className="truncate">Search karaoke on YouTube</span>
           </a>
 
           <button

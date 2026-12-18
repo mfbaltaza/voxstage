@@ -68,6 +68,10 @@ export function TopBar() {
   const isRecording = useAppStore((s) => s.isRecording);
   const recordingStartTime = useAppStore((s) => s.recordingStartTime);
   const recordingMode = useAppStore((s) => s.recordingMode);
+  const keyDetectStatus = useAppStore((s) => s.keyDetection.status);
+  const detectedKeyRoot = useAppStore((s) => s.keyDetection.detectedKeyRoot);
+  const detectedScale = useAppStore((s) => s.keyDetection.detectedScale);
+  const detectConfidence = useAppStore((s) => s.keyDetection.confidence);
 
   const elapsed = useRecordingElapsed(isRecording ? recordingStartTime : null);
 
@@ -76,18 +80,15 @@ export function TopBar() {
       <button
         type="button"
         onClick={() => setCleanStageMode(false)}
-        className="group fixed right-4 top-4 z-[80] flex items-center gap-2 rounded-full border border-white/15 bg-black/60 py-2 pl-3.5 pr-3 text-xs font-semibold text-white/85 shadow-[0_10px_40px_rgba(0,0,0,0.6)] backdrop-blur-xl transition hover:border-fuchsia-400/60 hover:bg-black/80 hover:text-white"
-        title="Exit Clean Stage (Esc or C)"
+        className="group fixed right-4 top-4 z-[80] flex items-center gap-2 rounded-lg border border-[#2C2C34] bg-[#141417]/95 py-1.5 pl-3 pr-2.5 text-xs font-medium text-[#F2EFE9] transition-colors hover:border-[#F5A623]/60"
+        title="Exit clean stage (Esc or C)"
       >
-        <span className="relative flex h-2 w-2">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-fuchsia-400 opacity-60" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-fuchsia-400" />
-        </span>
-        <span>Exit Clean Stage</span>
-        <kbd className="rounded-md border border-white/15 bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-medium text-white/60">
-          Esc / C
+        <span className="h-1.5 w-1.5 rounded-full bg-[#F5A623]" />
+        <span>Exit clean stage</span>
+        <kbd className="rounded bg-[#222228] px-1.5 py-0.5 font-mono text-[10px] text-[#9A968E]">
+          Esc
         </kbd>
-        <X className="h-3.5 w-3.5 text-white/50 transition group-hover:text-white" />
+        <X className="h-3.5 w-3.5 text-[#9A968E] transition-colors group-hover:text-[#F2EFE9]" />
       </button>
     );
   }
@@ -95,72 +96,63 @@ export function TopBar() {
   const micLabel =
     micStatus === 'ready'
       ? micMuted
-        ? 'Mic Muted'
-        : 'Mic Live'
+        ? 'Mic muted'
+        : 'Mic live'
       : micStatus === 'connecting'
         ? 'Connecting…'
         : micStatus === 'error'
-          ? 'Mic Error'
-          : 'Audio Check';
+          ? 'Mic error'
+          : 'Audio check';
 
   const micTone =
     micStatus === 'ready'
       ? micMuted
-        ? 'border-amber-400/40 bg-amber-500/10 text-amber-200 hover:border-amber-300/70'
-        : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200 hover:border-emerald-300/70'
+        ? 'border-[#F5A623]/40 bg-[#F5A623]/10 text-[#F5A623] hover:bg-[#F5A623]/15'
+        : 'border-[#34D399]/35 bg-[#34D399]/10 text-[#34D399] hover:bg-[#34D399]/15'
       : micStatus === 'connecting'
-        ? 'border-violet-400/40 bg-violet-500/10 text-violet-200'
+        ? 'border-[#F5A623]/40 bg-[#F5A623]/10 text-[#F5A623]'
         : micStatus === 'error'
-          ? 'border-rose-400/40 bg-rose-500/10 text-rose-200 hover:border-rose-300/70'
-          : 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-fuchsia-400/50 hover:text-white';
+          ? 'border-[#E5484D]/45 bg-[#E5484D]/10 text-[#E5484D] hover:bg-[#E5484D]/15'
+          : 'border-[#26262C] bg-[#1C1C21] text-[#F2EFE9] hover:border-[#3A3A44]';
 
   return (
-    <header className="relative z-40 flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.07] bg-[#090a17]/85 px-3 backdrop-blur-2xl sm:gap-3 sm:px-4">
-      {/* Neon brand */}
-      <div className="flex items-center gap-2.5 pr-1">
-        <div className="relative flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-fuchsia-500 via-violet-500 to-cyan-400 shadow-[0_0_22px_rgba(168,85,247,0.55)]">
-          <AudioLines className="h-4.5 w-4.5 text-white" strokeWidth={2.5} />
-        </div>
-        <div className="hidden flex-col leading-none sm:flex">
-          <span className="bg-gradient-to-r from-fuchsia-300 via-violet-200 to-cyan-300 bg-clip-text text-[15px] font-black tracking-[0.08em] text-transparent">
-            VOXSTAGE
-          </span>
-          <span className="mt-0.5 flex items-center gap-1 text-[9px] font-semibold uppercase tracking-[0.22em] text-slate-500">
-            <span
-              className={`inline-block h-1.5 w-1.5 rounded-full ${
-                isPlaying
-                  ? 'animate-pulse bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                  : 'bg-slate-600'
-              }`}
-            />
-            {isPlaying ? 'Live Session' : 'Studio Ready'}
-          </span>
-        </div>
+    <header className="relative z-40 flex h-12 shrink-0 items-center gap-3 border-b border-[#26262C] bg-[#141417] px-3 sm:px-4">
+      {/* Studio wordmark */}
+      <div className="flex items-center gap-2 pr-1">
+        <span
+          className={`h-2 w-2 rounded-full ${
+            isPlaying ? 'bg-[#34D399]' : 'bg-[#F5A623]'
+          }`}
+          aria-hidden="true"
+        />
+        <span className="font-display text-[17px] font-extrabold tracking-[-0.03em] text-[#F2EFE9]">
+          voxstage
+        </span>
       </div>
 
-      <div className="h-7 w-px bg-white/[0.07]" />
+      <div className="h-5 w-px bg-[#26262C]" />
 
-      {/* Active track chip */}
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      {/* Active track */}
+      <div className="flex min-w-0 flex-1 items-center gap-3">
         {currentTrack ? (
-          <div className="flex min-w-0 items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.035] py-1.5 pl-1.5 pr-1.5 sm:pr-2">
+          <div className="flex min-w-0 items-center gap-2.5">
             {currentTrack.thumbnailUrl ? (
               <img
                 src={currentTrack.thumbnailUrl}
                 alt=""
-                className="h-7 w-11 shrink-0 rounded-lg object-cover ring-1 ring-white/10"
+                className="h-7 w-11 shrink-0 rounded object-cover ring-1 ring-white/10"
                 loading="lazy"
               />
             ) : (
-              <div className="flex h-7 w-11 shrink-0 items-center justify-center rounded-lg bg-violet-500/20 ring-1 ring-white/10">
-                <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+              <div className="flex h-7 w-11 shrink-0 items-center justify-center rounded bg-[#1C1C21] ring-1 ring-[#26262C]">
+                <AudioLines className="h-3.5 w-3.5 text-[#9A968E]" />
               </div>
             )}
             <div className="hidden min-w-0 flex-col leading-tight md:flex">
-              <span className="max-w-[200px] truncate text-[12.5px] font-semibold text-slate-100 xl:max-w-[280px]">
+              <span className="max-w-[220px] truncate text-[13px] font-semibold text-[#F2EFE9] xl:max-w-[300px]">
                 {currentTrack.title}
               </span>
-              <span className="max-w-[200px] truncate text-[11px] text-slate-400 xl:max-w-[280px]">
+              <span className="max-w-[220px] truncate text-[11px] text-[#9A968E] xl:max-w-[300px]">
                 {currentTrack.artist}
               </span>
             </div>
@@ -170,19 +162,19 @@ export function TopBar() {
                 setRightRailTab('studio');
                 setCleanStageMode(false);
               }}
-              title="Open Key & Scale in Vocal Studio"
-              className={`ml-0.5 flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold tracking-wide transition ${
+              title="Change key and scale"
+              className={`ml-1 flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-[12px] font-medium transition-colors ${
                 rightRailTab === 'studio'
-                  ? 'border-violet-400/50 bg-violet-500/20 text-violet-100 shadow-[0_0_14px_rgba(139,92,246,0.3)] hover:border-violet-300/80'
-                  : 'border-white/10 bg-white/[0.05] text-slate-200 hover:border-violet-400/60 hover:bg-violet-500/15 hover:text-white'
+                  ? 'border-[#F5A623]/45 bg-[#F5A623]/12 text-[#F2EFE9] hover:border-[#F5A623]/75'
+                  : 'border-[#26262C] bg-[#1C1C21] text-[#F2EFE9] hover:border-[#3A3A44]'
               }`}
             >
-              <span className="text-violet-300">♯</span>
-              {formatKeyScale(vocalKeyRoot, vocalScale)}
+              <span className="text-[#F5A623]">♯</span>
+              <span>{formatKeyScale(vocalKeyRoot, vocalScale)}</span>
             </button>
           </div>
         ) : (
-          <div className="flex items-center gap-2 rounded-xl border border-dashed border-white/10 px-3 py-1.5 text-xs text-slate-500">
+          <div className="flex items-center gap-2 text-xs text-[#625F59]">
             <Radio className="h-3.5 w-3.5" />
             No track loaded
           </div>
@@ -193,23 +185,46 @@ export function TopBar() {
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         {isRecording && (
           <div
-            className="flex items-center gap-1.5 rounded-lg border border-rose-500/50 bg-rose-600/20 px-2.5 py-1.5 text-[11px] font-bold tracking-wider text-rose-100 shadow-[0_0_18px_rgba(244,63,94,0.3)]"
+            className="flex items-center gap-1.5 rounded-md border border-[#E5484D]/50 bg-[#E5484D]/15 px-2.5 py-1 text-[11.5px] font-semibold text-[#F2EFE9]"
             title={`Recording ${recordingMode === 'mix' ? 'vocals + song' : 'vocals only'}`}
           >
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
-            </span>
-            <span>REC</span>
-            <span className="font-mono text-[11px] font-medium tabular-nums text-rose-200/90">
+            <span className="h-2 w-2 rounded-full bg-[#E5484D]" />
+            <span>Rec</span>
+            <span className="font-mono text-[11px] tabular-nums text-[#F2EFE9]/85">
               {formatElapsed(elapsed)}
             </span>
           </div>
         )}
 
+        {/* Live tab-audio key detection */}
+        {keyDetectStatus === 'listening' && (
+          <button
+            type="button"
+            onClick={() => {
+              setRightRailTab('studio');
+              setCleanStageMode(false);
+            }}
+            title={
+              detectedKeyRoot !== null && detectedScale !== null
+                ? `Detected ${formatKeyScale(detectedKeyRoot, detectedScale)} (${Math.round(
+                    detectConfidence * 100
+                  )}% confidence)`
+                : 'Listening to tab audio for key'
+            }
+            className="flex items-center gap-1.5 rounded-md border border-[#F5A623]/40 bg-[#F5A623]/10 px-2.5 py-1 text-[12px] font-medium text-[#F5A623] transition-colors hover:bg-[#F5A623]/15"
+          >
+            <Radio className="h-3.5 w-3.5" />
+            <span className="max-w-[150px] truncate">
+              {detectedKeyRoot !== null && detectedScale !== null
+                ? `Key ${formatKeyScale(detectedKeyRoot, detectedScale)}`
+                : 'Detecting key…'}
+            </span>
+          </button>
+        )}
+
         {/* Stage layout switcher */}
         <div
-          className="hidden items-center rounded-xl border border-white/[0.07] bg-white/[0.035] p-0.5 lg:flex"
+          className="hidden items-center rounded-md border border-[#26262C] bg-[#0C0C0E] p-0.5 lg:flex"
           role="group"
           aria-label="Stage layout"
         >
@@ -223,10 +238,10 @@ export function TopBar() {
                 onClick={() => setStageLayout(opt.id)}
                 title={`${opt.label} layout`}
                 aria-pressed={active}
-                className={`flex items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
+                className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11.5px] font-medium transition-colors ${
                   active
-                    ? 'bg-gradient-to-r from-fuchsia-500/25 to-violet-500/25 text-white shadow-[inset_0_0_0_1px_rgba(192,132,252,0.35)]'
-                    : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100'
+                    ? 'bg-[#222228] text-[#F2EFE9]'
+                    : 'text-[#9A968E] hover:text-[#F2EFE9]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" />
@@ -248,18 +263,18 @@ export function TopBar() {
             aria-pressed={monitorEnabled}
             title={
               monitorEnabled
-                ? 'Live Monitor is ON — click to mute your voice playback'
-                : 'Live Monitor is OFF — click to hear your vocals & autotune in headphones'
+                ? 'Live monitor is on — click to turn off'
+                : 'Live monitor is off — click to hear your voice in headphones'
             }
-            className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[12px] font-semibold transition ${
+            className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
               monitorEnabled
-                ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-100 shadow-[0_0_16px_rgba(52,211,153,0.2)] hover:bg-emerald-500/25'
-                : 'border-cyan-400/35 bg-cyan-500/10 text-cyan-100 hover:border-cyan-300/60 hover:bg-cyan-500/20'
+                ? 'border-[#34D399]/40 bg-[#34D399]/12 text-[#34D399] hover:bg-[#34D399]/20'
+                : 'border-[#F5A623]/40 bg-[#F5A623]/12 text-[#F5A623] hover:bg-[#F5A623]/20'
             }`}
           >
             <Headphones className="h-3.5 w-3.5" />
             <span className="hidden md:inline">
-              {monitorEnabled ? 'Monitor On' : 'Hear Yourself'}
+              {monitorEnabled ? 'Monitor on' : 'Hear yourself'}
             </span>
           </button>
         )}
@@ -268,8 +283,8 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => setAudioCheckOpen(true)}
-          title="Open Audio Check & calibration"
-          className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-[12px] font-semibold transition ${micTone}`}
+          title="Audio check and calibration"
+          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${micTone}`}
         >
           {micStatus === 'connecting' ? (
             <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
@@ -285,8 +300,8 @@ export function TopBar() {
           <span className="hidden sm:inline">{micLabel}</span>
           {micStatus === 'ready' && estimatedLatencyMs != null && (
             <span
-              className="rounded-md border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-200"
-              title="Estimated round-trip latency"
+              className="font-mono text-[10.5px] tabular-nums opacity-75"
+              title="Estimated output latency"
             >
               {Math.max(1, Math.round(estimatedLatencyMs))}ms
             </span>
@@ -297,12 +312,12 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => setCleanStageMode(true)}
-          title="Hide all chrome for OBS streaming (C)"
-          className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[12px] font-semibold text-slate-300 transition hover:border-fuchsia-400/50 hover:bg-fuchsia-500/10 hover:text-white"
+          title="Hide console chrome for streaming (C)"
+          className="flex items-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] px-2.5 py-1 text-[12px] font-medium text-[#9A968E] transition-colors hover:border-[#3A3A44] hover:text-[#F2EFE9]"
         >
-          <Sparkles className="h-3.5 w-3.5 text-fuchsia-300" />
-          <span className="hidden xl:inline">Clean Stage</span>
-          <kbd className="hidden rounded border border-white/10 bg-black/30 px-1 font-mono text-[10px] text-slate-400 sm:inline">
+          <Sparkles className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">Clean stage</span>
+          <kbd className="hidden rounded bg-[#141417] px-1 font-mono text-[10px] text-[#625F59] sm:inline">
             C
           </kbd>
         </button>

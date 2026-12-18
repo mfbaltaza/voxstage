@@ -5,15 +5,19 @@
  * Plain ES module (no imports, no TypeScript). Runs on the audio render thread.
  *
  * Signal path inside the processor:
- *   input -> RMS / noise gate (hysteresis + smooth attack/release envelope)
- *         -> dual-window MPM (McLeod Pitch Method / NSDF) pitch tracker
- *         -> scale snapping (keyRoot + scaleIntervals)
- *         -> dual-tap Hann-windowed delay-line pitch shifter (wet)
- *         -> wet/dry crossfade x gate envelope -> output
+ *   input (finite-sanitised) -> RMS / noise gate (hysteresis + smooth attack/release)
+ *         -> DC-blocked, gently low-passed detection copy + sibilance/voicing stats
+ *         -> sample-rate-scaled dual-window MPM (McLeod Pitch Method / NSDF)
+ *            (decimated coarse scans + full-rate refinement for low notes and for
+ *             high sample rates; 2x/3x sub-harmonic reinforcement checks)
+ *         -> scale snapping (keyRoot + scaleIntervals) with note hysteresis
+ *         -> pitch-synchronous dual-tap cubic delay-line shifter (wet)
+ *            (window locked to an even multiple of the period, phase-aligned swaps)
+ *         -> Schmitt-trigger wet/dry engage/release x sibilance ducking x gate -> out
  *
  * All Float32Array/Int32Array scratch buffers are allocated once in the
  * constructor. process() performs zero Array/Buffer allocations; the only
- * object created is the throttled telemetry message posted every 6 quanta.
+ * object created is the throttled telemetry message posted every ~15 ms.
  *
  * Config messages (main thread -> worklet):
  *   { type: 'config', params: {
@@ -21,7 +25,7 @@
  *       correctionStrength, humanize, lowLatencyWindow, gateOpenDb, gateCloseDb
  *   } }
  *
- * Telemetry messages (worklet -> main thread, every 6 render quanta):
+ * Telemetry messages (worklet -> main thread, every ~15 ms):
  *   { type: 'telemetry', timestamp, detectedHz, targetHz, detectedMidi,
  *     targetMidi, centsError, clarity, rms, voiced, gateOpen, pitchRatio }
  */
@@ -29,46 +33,80 @@
 const TWO_PI = Math.PI * 2;
 const QUANTUM = 128;
 
-// ---- Scheduling -------------------------------------------------------------
-const HOP_QUANTA = 4; // run a pitch detection hop every 4 render quanta (~10.7 ms @ 48 kHz)
-const LOW_WINDOW_EVERY = 2; // evaluate the 2048-sample low-note window on alternate hops
-const TELEMETRY_QUANTA = 6; // telemetry cadence: every 6 quanta (~57-62 Hz)
-
-// ---- Analysis ---------------------------------------------------------------
-const FAST_WINDOW = 1024; // fast window for notes >= 120 Hz
-const LOW_WINDOW = 2048; // long window for low notes (80-120 Hz)
-const ANALYSIS_SIZE = 2048; // history ring, also the longest analysis window
-const MAX_NSDF_LAG = 1024; // hard cap for NSDF scratch (covers 80 Hz up to 48 kHz; at 96 kHz the low bound rises to ~94 Hz)
+// ---- Analysis / detection constants ----------------------------------------
 const MAX_KEY_MAXIMA = 64;
 const DEFAULT_SCALE_INTERVALS = [0, 2, 4, 5, 7, 9, 11]; // C major
 
 const MAX_FAST_HZ = 1200; // highest detectable note
 const MIN_FAST_HZ = 120; // lower bound of the fast window search
-const LOW_ZONE_HZ = 140; // fast results at/below this are cross-checked with the low window
-const MIN_LOW_HZ = 80; // lower bound of the low window search
-const MAX_LOW_HZ = 132; // upper bound of the low window search
+const MIN_LOW_HZ = 70; // lower bound of the low window search
+const MAX_LOW_HZ = 160; // upper bound of the low window search
 const MIN_PLAUSIBLE_HZ = 60;
-const CLARITY_THRESHOLD = 0.62; // NSDF peak height required to call a frame voiced
+const LOW_CHECK_MAX_HZ = 500; // check low window up to this fast result (2x/3x harmonics)
+const REFINE_RADIUS = 4; // full-rate NSDF refinement neighborhood (+/- samples)
+
+const CLARITY_DETECT_FLOOR = 0.38; // minimum NSDF peak height worth considering
+const CLARITY_ENTER = 0.58; // clarity required to enter a voiced state
+const CLARITY_STAY = 0.40; // lower clarity allowed to stay voiced (hysteresis)
+const CLARITY_CONFIDENT = 0.55; // below this, ignore wild pitch jumps from detector noise
+const VOICING_HANGOVER_SEC = 0.100; // pitch-hold across brief real-mic clarity dips
 const MPM_CUTOFF = 0.88; // McLeod: first key maximum >= cutoff * highest peak wins
+const SUBHARMONIC_MARGIN = 0.03; // clarity margin required to pick a 2x/3x sub-harmonic
 const OCTAVE_CONFIRM_FRAMES = 3; // consecutive frames required to accept an octave jump
 const OCTAVE_RATIO_LO = 1.85;
 const OCTAVE_RATIO_HI = 2.16;
 const RMS_FLOOR = 1e-7;
 
-// ---- Pitch shifter ----------------------------------------------------------
-const RING_SIZE = 4096;
-const D_MIN = 4; // minimum delay (samples) so linear interpolation never reads ahead of the writer
-const WINDOW_DEFAULT = 1536;
-const WINDOW_LOW_LATENCY = 1024;
+// Detection pre-filter (scratch copy only; audio output stays clean)
+const DC_CUTOFF_HZ = 45;
+const DETECT_LOWPASS_HZ = 3200;
+const HF_CUTOFF_HZ = 3500;
 
-// Near-unison transparency: the dual-tap delay line is a comb filter while the
-// ratio sits at ~1.0, so the wet path fades out when almost no correction is
-// required (< ~7 cents of shift) and is fully engaged above ~27 cents of shift.
-const DRY_ZONE_RATIO = 0.004;
-const FULL_WET_RATIO = 0.016;
+// ---- Pitch snapping / humanize ---------------------------------------------
+const NOTE_HYSTERESIS_SEMITONES = 0.15; // ~15 cents boundary hysteresis favoring the locked note
+
+// ---- Pitch shifter ----------------------------------------------------------
+const D_MIN = 4; // minimum delay (samples) so cubic interpolation never reads ahead of the writer
+const RING_MS = 170; // delay line length (power of 2 covering >= 170 ms)
+const WINDOW_LOW_LATENCY_MS = 20;
+const WINDOW_NORMAL_MS = 30;
+const SWAP_TIME_SEC = 0.012; // crossfade duration when retuning the shifter window
+const PHASE_ERR_SWAP_THRESHOLD = 0.075; // swap window once tap separation drifts 7.5% of a period
+const WINDOW_REL_SWAP_THRESHOLD = 0.10;
+const MAX_TAP_WINDOW_MARGIN = 8;
+
+// Schmitt-trigger wet/dry engagement: clean full-wet for any audible correction,
+// clean dry for genuinely in-tune notes (no static partial-wet comb filtering).
+const WET_ENGAGE_RATIO = 0.00203; // ~3.5 cents
 
 function clampValue(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function nextPow2(n) {
+  let p = 1;
+  while (p < n) p <<= 1;
+  return p;
+}
+
+/**
+ * 4-point Catmull-Rom / cubic Hermite read from the circular delay line.
+ * Keeps high-frequency vocal detail and avoids linear-interpolation dullness.
+ */
+function cubicRead(ring, ringSize, mask, writeIdx, delay) {
+  let p = writeIdx - delay;
+  if (p < 0) p += ringSize;
+  const i1 = p | 0;
+  const f = p - i1;
+  const y0 = ring[(i1 - 1) & mask];
+  const y1 = ring[i1 & mask];
+  const y2 = ring[(i1 + 1) & mask];
+  const y3 = ring[(i1 + 2) & mask];
+  const c0 = y1;
+  const c1 = 0.5 * (y2 - y0);
+  const c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3;
+  const c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+  return ((c3 * f + c2) * f + c1) * f + c0;
 }
 
 class AutotuneProcessor extends AudioWorkletProcessor {
@@ -79,12 +117,64 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     this.sr = sampleRate;
 
     // ---------------------------------------------------------------------
+    // Sample-rate-scaled scheduling / window geometry
+    // ---------------------------------------------------------------------
+    const sr = this.sr;
+    const srScale = Math.max(1, Math.round(sr / 48000));
+
+    // Analysis windows defined in ms: ~21 ms fast, ~43 ms low note window.
+    this.fastWindow = Math.max(256, Math.round(sr * 0.021));
+    this.lowWindow = Math.max(this.fastWindow * 2, Math.round(sr * 0.043));
+
+    // Circular analysis history (power of 2) covering the low window.
+    let analysisSize = nextPow2(this.lowWindow + QUANTUM);
+    if (analysisSize < 2048) analysisSize = 2048;
+    this.analysisSize = analysisSize;
+    this.analysisMask = analysisSize - 1;
+
+    // Decimation factors keep per-hop work roughly sample-rate invariant.
+    // Coarse low-pitch scan runs at ~24 kHz; fast scan runs at ~48 kHz.
+    this.decimLow = Math.max(2, 2 * srScale);
+    this.decimFast = Math.max(1, srScale);
+    this.fastDecimLen = Math.max(1, Math.floor(this.fastWindow / this.decimFast));
+    this.lowDecimLen = Math.max(1, Math.floor(this.lowWindow / this.decimLow));
+
+    // Hop cadence ~10 ms independent of sample rate.
+    this.hopQuanta = Math.max(1, Math.round((sr * 0.010) / QUANTUM));
+    // Telemetry cadence ~15 ms independent of sample rate.
+    this.telemetryQuanta = Math.max(1, Math.round((sr * 0.015) / QUANTUM));
+
+    // Per-hop / low-pitch lag limits (in samples at their analysis rate).
+    const srFastDec = sr / this.decimFast;
+    const srLowDec = sr / this.decimLow;
+    this.fastMinLag = Math.max(2, Math.floor(srFastDec / MAX_FAST_HZ));
+    this.fastMaxLag = Math.min(
+      this.fastDecimLen - 3,
+      Math.floor(srFastDec / MIN_FAST_HZ),
+    );
+    this.lowMinLag = Math.max(2, Math.floor(srLowDec / MAX_LOW_HZ));
+    this.lowMaxLag = Math.min(
+      this.lowDecimLen - 3,
+      Math.ceil(srLowDec / MIN_LOW_HZ) + 2,
+    );
+
+    // Delay line (power of 2 covering >= 170 ms; 16384 at 96 kHz).
+    const ringSize = nextPow2(Math.ceil((sr * RING_MS) / 1000));
+    this.ringSize = ringSize;
+    this.ringMask = ringSize - 1;
+
+    // ---------------------------------------------------------------------
     // Preallocated scratch buffers (never reallocated inside process())
     // ---------------------------------------------------------------------
-    this.analysis = new Float32Array(ANALYSIS_SIZE);
-    this.ring = new Float32Array(RING_SIZE);
-    this.nsdf = new Float32Array(MAX_NSDF_LAG + 4);
-    this.prefix = new Float32Array(ANALYSIS_SIZE + 1);
+    this.analysis = new Float32Array(analysisSize); // circular filtered detection history
+    this.frame = new Float32Array(this.lowWindow); // linear frame extracted on hops
+    this.fastDecim = new Float32Array(this.fastDecimLen + 4);
+    this.lowDecim = new Float32Array(this.lowDecimLen + 4);
+    this.ring = new Float32Array(ringSize);
+    this.nsdfFast = new Float32Array(Math.max(8, this.fastMaxLag + 8));
+    this.nsdfLow = new Float32Array(Math.max(8, this.lowMaxLag + 8));
+    this.nsdfRefine = new Float32Array(Math.max(4, this.decimLow + 2) * 2 + 6);
+    this.prefix = new Float32Array(this.lowWindow + 1);
     this.keyLags = new Int32Array(MAX_KEY_MAXIMA);
     this.keyVals = new Float32Array(MAX_KEY_MAXIMA);
     this.silence = new Float32Array(QUANTUM);
@@ -112,31 +202,73 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     this.gateOpenDb = -44;
     this.gateCloseDb = -54;
     this.ratioCoeff = 0.01;
+    this.lowLatencyWindow = false;
 
-    // Per-sample smoothing constants (depend only on sampleRate)
-    this.wetCoeff = 1 - Math.exp(-1 / (0.007 * this.sr));
-    this.releaseCoeff = 1 - Math.exp(-1 / (0.018 * this.sr));
-    this.gateAttackCoeff = 1 - Math.exp(-1 / (0.004 * this.sr));
-    this.gateReleaseCoeff = 1 - Math.exp(-1 / (0.070 * this.sr));
+    // Per-sample smoothing constants (depend only on sampleRate).
+    this.wetAttackCoeff = 1 - Math.exp(-1 / (0.008 * sr)); // ~8 ms wet engage / sib recover
+    this.wetReleaseCoeff = 1 - Math.exp(-1 / (0.009 * sr)); // ~9 ms in-tune release
+    this.wetDuckCoeff = 1 - Math.exp(-1 / (0.004 * sr)); // ~4 ms sibilance duck
+    this.corrFastCoeff = 1 - Math.exp(-1 / (0.015 * sr));
+    this.corrSlowCoeff = 1 - Math.exp(-1 / (0.150 * sr));
+    this.releaseCoeff = 1 - Math.exp(-1 / (0.045 * sr));
+    this.gateAttackCoeff = 1 - Math.exp(-1 / (0.004 * sr));
+    this.gateReleaseCoeff = 1 - Math.exp(-1 / (0.070 * sr));
+
+    // Per-quantum smoothing coefficients expressed from quantum duration (s)
+    // so gate/sibilance behaviour is sample-rate invariant.
+    const quantumSec = QUANTUM / sr;
+    this.sibAttackCoeff = 1 - Math.exp(-quantumSec / 0.0015);
+    this.sibReleaseCoeff = 1 - Math.exp(-quantumSec / 0.010);
+    this.levelSmoothCoeff = 1 - Math.exp(-quantumSec / 0.0045);
+
+    // Detection/sibilance pre-filter coefficients
+    this.dcR = Math.exp(-TWO_PI * DC_CUTOFF_HZ / sr);
+    this.detectLpAlpha = 1 - Math.exp(-TWO_PI * DETECT_LOWPASS_HZ / sr);
+    this.hfLpAlpha = 1 - Math.exp(-TWO_PI * HF_CUTOFF_HZ / sr);
+    this.dcX1 = 0;
+    this.dcY1 = 0;
+    this.detectLp = 0;
+    this.hfLp = 0;
+    this.lastInputSample = 0;
+    this.analysisWrite = 0;
 
     // ---------------------------------------------------------------------
-    // Pitch shifter state
+    // Pitch shifter state (pitch-synchronous dual-tap cubic delay line)
     // ---------------------------------------------------------------------
-    this.targetW = WINDOW_DEFAULT;
-    this.windowSize = WINDOW_DEFAULT;
-    this.pendingWindow = 0;
+    this.targetWindowSamples = (WINDOW_NORMAL_MS / 1000) * sr;
+    let maxW = this.targetWindowSamples + sr / MIN_LOW_HZ + MAX_TAP_WINDOW_MARGIN;
+    const ringCap = ringSize - 64;
+    if (maxW > ringCap) maxW = ringCap;
+    this.maxWindow = maxW;
+    this.centerDelay = D_MIN + maxW * 0.5;
+    this.windowSize = this.targetWindowSamples;
+    this.baseDelay = this.centerDelay - this.windowSize * 0.5;
+    if (this.baseDelay < D_MIN) this.baseDelay = D_MIN;
     this.writeIdx = 0;
     this.phase = 0;
+    this.pendingWindow = 0;
     this.wetMix = 0;
+    this.wetEngaged = false;
     this.smoothRatio = 1;
+    this.corrEnv = 0;
+
+    // Crossfade state for click-free window retuning
+    this.swapActive = false;
+    this.swapPos = 0;
+    this.swapWindow = this.windowSize;
+    this.swapBase = this.baseDelay;
+    this.swapPhase = 0;
+    this.swapSamples = Math.max(1, Math.round(sr * SWAP_TIME_SEC));
+    this.swapStep = 1 / this.swapSamples;
 
     // ---------------------------------------------------------------------
-    // Gate state
+    // Gate / sibilance state
     // ---------------------------------------------------------------------
     this.levelDbSmooth = -120;
     this.gateOpen = false;
     this.gateEnv = 0;
     this.rms = 0;
+    this.sibEnv = 0;
 
     // ---------------------------------------------------------------------
     // Scheduler counters
@@ -146,7 +278,7 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     this.telemetryCounter = 0;
 
     // ---------------------------------------------------------------------
-    // Pitch tracker state
+    // Pitch tracker / musical state
     // ---------------------------------------------------------------------
     this.trackWrite = 0;
     this.octCandidate = 0;
@@ -162,6 +294,20 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     this.targetMidi = 0;
     this.targetHz = 0;
     this.centsError = 0;
+
+    this.lockedTargetMidi = 0;
+    this.hasLockedTarget = false;
+    this.centerMidi = 0;
+    this.centerValid = false;
+    this.lastTargetMidi = 0;
+    this.smoothPeriod = 0;
+
+    // Voicing hangover (pitch hold) + hold-aware note switching state
+    this.hangoverRemain = 0;
+    this.hangoverHolding = false;
+    this.heldWantRatio = 1;
+    this.noteSwitchPending = 0;
+    this.noteSwitchCandidate = 0;
 
     const initialConfig =
       options && options.processorOptions && options.processorOptions.config;
@@ -184,15 +330,29 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     this.scaleLen = 12;
   }
 
+  _refreshMode() {
+    const sr = this.sr;
+    this.targetWindowSamples = ((this.lowLatencyWindow ? WINDOW_LOW_LATENCY_MS : WINDOW_NORMAL_MS) / 1000) * sr;
+    let maxW = this.targetWindowSamples + sr / MIN_LOW_HZ + MAX_TAP_WINDOW_MARGIN;
+    const ringCap = this.ringSize - 64;
+    if (maxW > ringCap) maxW = ringCap;
+    this.maxWindow = maxW;
+    this.centerDelay = D_MIN + maxW * 0.5;
+  }
+
   _applyConfig(p) {
     const sr = this.sr;
+    let keyChanged = false;
+    let scaleChanged = false;
 
     if (typeof p.autotuneEnabled === 'boolean') {
       this.autotuneEnabled = p.autotuneEnabled;
     }
 
     if (typeof p.keyRoot === 'number' && Number.isFinite(p.keyRoot)) {
-      this.keyRoot = ((Math.round(p.keyRoot) % 12) + 12) % 12;
+      const nextKey = ((Math.round(p.keyRoot) % 12) + 12) % 12;
+      if (nextKey !== this.keyRoot) keyChanged = true;
+      this.keyRoot = nextKey;
     }
 
     const rawIntervals = p.scaleIntervals;
@@ -209,6 +369,15 @@ class AutotuneProcessor extends AudioWorkletProcessor {
       }
       if (count > 0) this.scaleLen = count;
       else this._setChromaticScale();
+      scaleChanged = true;
+    }
+
+    if (keyChanged || scaleChanged) {
+      this.hasLockedTarget = false;
+      this.lockedTargetMidi = 0;
+      this.centerValid = false;
+      this.noteSwitchPending = 0;
+      this.noteSwitchCandidate = 0;
     }
 
     if (typeof p.retuneSpeedMs === 'number' && Number.isFinite(p.retuneSpeedMs)) {
@@ -231,23 +400,23 @@ class AutotuneProcessor extends AudioWorkletProcessor {
       this.gateCloseDb = this.gateOpenDb - 2;
     }
 
-    // Humanize leaves a little natural life in the tuning: slightly less pull
-    // toward the snapped note and a little extra retune time.
-    this.effectiveStrength = this.correctionStrength * (1 - 0.15 * this.humanize);
-    const tauSec = Math.max(1.5, this.retuneSpeedMs + this.humanize * 18) / 1000;
+    // Humanize leaves a little natural life in the tuning. The main vibrato
+    // preservation comes from blending instantaneous error with slow-center error.
+    this.effectiveStrength = this.correctionStrength * (1 - 0.04 * this.humanize);
+    let tauMs;
+    if (this.retuneSpeedMs <= 0 && this.humanize <= 0) {
+      // Hard tune: crisp T-Pain style snap (~2.5 ms).
+      tauMs = 2.5;
+    } else {
+      tauMs = Math.max(2, this.retuneSpeedMs + this.humanize * 18);
+    }
+    const tauSec = tauMs / 1000;
     this.ratioCoeff = 1 - Math.exp(-1 / (tauSec * sr));
 
-    if (typeof p.lowLatencyWindow === 'boolean') {
-      const desired = p.lowLatencyWindow ? WINDOW_LOW_LATENCY : WINDOW_DEFAULT;
-      if (desired !== this.targetW) {
-        this.targetW = desired;
-        if (desired === this.windowSize) {
-          this.pendingWindow = 0;
-        } else {
-          // Window length changes alter the tap delays; switch only while the wet path is silent.
-          this.pendingWindow = desired;
-        }
-      }
+    if (typeof p.lowLatencyWindow === 'boolean' && p.lowLatencyWindow !== this.lowLatencyWindow) {
+      this.lowLatencyWindow = p.lowLatencyWindow;
+      this._refreshMode();
+      this._updateDesiredWindow();
     }
   }
 
@@ -256,19 +425,17 @@ class AutotuneProcessor extends AudioWorkletProcessor {
   // -------------------------------------------------------------------------
 
   /**
-   * Computes the NSDF for lags [1 .. maxLag + 1] over analysis[offset .. offset + W - 1]
-   * and picks the pitch with the McLeod rule, restricted to key maxima whose lag lies in
-   * [minLag, maxLag]. Writes into `res` (reused object).
+   * Computes NSDF for lags around [minLag .. maxLag] over buf[offset .. offset+W-1]
+   * and picks the pitch with the McLeod rule (+ 2x/3x sub-harmonic reinforcement).
+   * Writes into `res` (reused object). `srUsed` is the sample rate of `buf`.
    */
-  _detect(offset, W, minLag, maxLag, res) {
+  _detectBuffer(buf, offset, W, minLag, maxLag, srUsed, nsdf, res) {
     res.valid = false;
     res.freq = 0;
     res.clarity = 0;
 
-    const buf = this.analysis;
-    const nsdf = this.nsdf;
     const prefix = this.prefix;
-    const sr = this.sr;
+    const maxArrayLag = nsdf.length - 3;
 
     // Prefix sums of squares: m(tau) = sum_{j=0}^{W-1-tau} x[j]^2 + sum_{j=tau}^{W-1} x[j]^2
     let total = 0;
@@ -280,12 +447,19 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     }
     if (total < 1e-7) return; // silence / only numeric dust
 
-    const endLag = Math.min(maxLag + 1, W - 2, MAX_NSDF_LAG - 1);
+    let lagMax = maxLag;
+    if (lagMax > W - 2) lagMax = W - 2;
+    if (lagMax > maxArrayLag) lagMax = maxArrayLag;
+    if (lagMax < minLag) return;
 
-    // NSDF: n(tau) = 2 * sum x[j] * x[j + tau] / m(tau). Computed from lag 1 so the
-    // initial positive lobe around tau = 0 can be told apart from real period peaks.
-    nsdf[0] = 1;
-    for (let tau = 1; tau <= endLag; tau++) {
+    // Start at tauStart = minLag/4 so we always cross into the initial negative
+    // region (tau < T/2, near T/4) even for the highest 1200 Hz notes. This lets
+    // us ignore the initial positive lobe around tau = 0, whose falling slope can
+    // otherwise produce false clarity ~0.95 peaks on breathy/noisy vocals.
+    const tauStart = Math.max(1, Math.floor(minLag * 0.25));
+    const tauEnd = Math.min(lagMax + 1, W - 2);
+
+    for (let tau = tauStart; tau <= tauEnd; tau++) {
       const n = W - tau;
       let ac = 0;
       const limit = n - 3;
@@ -305,31 +479,31 @@ class AutotuneProcessor extends AudioWorkletProcessor {
       nsdf[tau] = m > 1e-12 ? (2 * ac) / m : 0;
     }
 
-    // Key maxima: highest NSDF value in each positive region that follows a negative
-    // region (the lobe at tau -> 0 is never a period). Only peaks inside [minLag, maxLag] count.
+    // McLeod key maxima: strictly one maximum per positive zero-crossing region,
+    // after the initial tau -> 0 positive lobe. Taking the highest peak of each
+    // positive lobe prevents noise/formant ripples from flooding the peak list.
     const keyLags = this.keyLags;
     const keyVals = this.keyVals;
     let count = 0;
-    let runVal = -1;
-    let runLag = -1;
     let highest = -1;
     let leftInitialLobe = false;
+    let runLag = -1;
+    let runVal = -1;
 
-    for (let tau = 1; tau <= maxLag; tau++) {
+    for (let tau = tauStart; tau <= tauEnd; tau++) {
       const v = nsdf[tau];
-      const prev = nsdf[tau - 1];
       if (v > 0) {
-        if (!leftInitialLobe) continue; // still inside the tau -> 0 lobe: not a period peak
-        if (prev <= 0) {
-          runVal = v;
+        if (!leftInitialLobe) continue;
+        if (runLag < 0) {
           runLag = tau;
+          runVal = v;
         } else if (v > runVal) {
-          runVal = v;
           runLag = tau;
+          runVal = v;
         }
       } else {
         leftInitialLobe = true;
-        if (runLag >= minLag && runVal > 0) {
+        if (runLag >= minLag && runLag <= lagMax && runVal > 0) {
           if (count < MAX_KEY_MAXIMA) {
             keyLags[count] = runLag;
             keyVals[count] = runVal;
@@ -341,16 +515,18 @@ class AutotuneProcessor extends AudioWorkletProcessor {
         runVal = -1;
       }
     }
-    if (runLag >= minLag && runVal > 0 && count < MAX_KEY_MAXIMA) {
-      keyLags[count] = runLag;
-      keyVals[count] = runVal;
-      count++;
-      if (runVal > highest) highest = runVal;
+    if (runLag >= minLag && runLag <= lagMax && runVal > 0) {
+      if (count < MAX_KEY_MAXIMA) {
+        keyLags[count] = runLag;
+        keyVals[count] = runVal;
+        count++;
+        if (runVal > highest) highest = runVal;
+      }
     }
 
-    if (count === 0 || highest < CLARITY_THRESHOLD) return;
+    if (count === 0 || highest < CLARITY_DETECT_FLOOR) return;
 
-    // McLeod pick: the first key maximum close to the global maximum (shortest lag = highest pitch).
+    // McLeod pick: the first key maximum close to the global maximum (shortest lag).
     const cutoff = highest * MPM_CUTOFF;
     let chosen = count - 1;
     for (let i = 0; i < count; i++) {
@@ -360,12 +536,29 @@ class AutotuneProcessor extends AudioWorkletProcessor {
       }
     }
 
+    // Sub-harmonic reinforcement: if a peak at ~2x or ~3x the chosen lag is
+    // clearly stronger, the shorter peak was a strong-harmonic artifact.
+    const chosenLagBase = keyLags[chosen];
+    const chosenValBase = keyVals[chosen];
+    let bestSub = -1;
+    let bestSubVal = chosenValBase + SUBHARMONIC_MARGIN;
+    for (let i = chosen + 1; i < count; i++) {
+      const ratio = keyLags[i] / chosenLagBase;
+      const isDouble = ratio > OCTAVE_RATIO_LO && ratio < OCTAVE_RATIO_HI;
+      const isTriple = ratio > 2.75 && ratio < 3.35;
+      if ((isDouble || isTriple) && keyVals[i] > bestSubVal) {
+        bestSub = i;
+        bestSubVal = keyVals[i];
+      }
+    }
+    if (bestSub >= 0) chosen = bestSub;
+
     const p = keyLags[chosen];
     const y1 = keyVals[chosen];
 
     // Parabolic interpolation around the peak for sub-sample period accuracy.
     let shift = 0;
-    if (p - 1 >= 1 && p + 1 <= endLag) {
+    if (p - 1 >= tauStart && p + 1 <= tauEnd) {
       const y0 = nsdf[p - 1];
       const y2 = nsdf[p + 1];
       const denom = y0 - 2 * y1 + y2;
@@ -378,12 +571,123 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     const period = p + shift;
     if (period <= 0) return;
 
-    const freq = sr / period;
+    const freq = srUsed / period;
     if (!(freq >= MIN_PLAUSIBLE_HZ && freq <= MAX_FAST_HZ + 50)) return;
 
     res.valid = true;
     res.freq = freq;
     res.clarity = y1;
+  }
+
+  /** Single full-rate NSDF value at lag tau over buf[offset .. offset+W-1]. */
+  _nsdfAt(buf, offset, W, tau, prefix, total) {
+    const n = W - tau;
+    let ac = 0;
+    const limit = n - 3;
+    let j = 0;
+    for (; j < limit; j += 4) {
+      const jt = j + tau;
+      ac +=
+        buf[offset + j] * buf[offset + jt] +
+        buf[offset + j + 1] * buf[offset + jt + 1] +
+        buf[offset + j + 2] * buf[offset + jt + 2] +
+        buf[offset + j + 3] * buf[offset + jt + 3];
+    }
+    for (; j < n; j++) {
+      ac += buf[offset + j] * buf[offset + j + tau];
+    }
+    const m = prefix[n] + (total - prefix[tau]);
+    return m > 1e-12 ? (2 * ac) / m : 0;
+  }
+
+  /**
+   * Refines a coarse period estimate at full sample rate over a small radius
+   * around the predicted lag (scaled by the decimation factor so a sub-sample
+   * coarse error is always covered). Gives sub-cent precision down to 80 Hz.
+   */
+  _refineFullRate(buf, offset, W, coarseFreq, res, decim = 1) {
+    res.valid = false;
+    res.freq = 0;
+    res.clarity = 0;
+
+    if (!(coarseFreq > 0) || !Number.isFinite(coarseFreq)) return;
+    const sr = this.sr;
+    const coarsePeriod = sr / coarseFreq;
+    const center = Math.round(coarsePeriod);
+    if (!(center > 2) || center >= W - 2) return;
+
+    const prefix = this.prefix;
+    let total = 0;
+    prefix[0] = 0;
+    for (let i = 0; i < W; i++) {
+      const v = buf[offset + i];
+      total += v * v;
+      prefix[i + 1] = total;
+    }
+    if (total < 1e-7) return;
+
+    const radius = Math.max(REFINE_RADIUS, decim + 2);
+    const lagLo = Math.max(2, center - radius - 1);
+    const lagHi = Math.min(W - 3, center + radius + 1);
+    if (lagHi < lagLo) return;
+
+    const vals = this.nsdfRefine;
+    const base = lagLo;
+    const count = lagHi - lagLo + 1;
+    for (let k = 0; k < count; k++) {
+      vals[k] = this._nsdfAt(buf, offset, W, base + k, prefix, total);
+    }
+
+    const searchLo = Math.max(lagLo, center - radius);
+    const searchHi = Math.min(lagHi, center + radius);
+    let bestLag = searchLo;
+    let bestVal = vals[searchLo - base];
+    for (let tau = searchLo + 1; tau <= searchHi; tau++) {
+      const v = vals[tau - base];
+      if (v > bestVal) {
+        bestVal = v;
+        bestLag = tau;
+      }
+    }
+    if (bestVal < CLARITY_DETECT_FLOOR) return;
+
+    let shift = 0;
+    if (bestLag - 1 >= lagLo && bestLag + 1 <= lagHi) {
+      const y0 = vals[bestLag - 1 - base];
+      const y1 = vals[bestLag - base];
+      const y2 = vals[bestLag + 1 - base];
+      const denom = y0 - 2 * y1 + y2;
+      if (Math.abs(denom) > 1e-9) {
+        shift = (0.5 * (y0 - y2)) / denom;
+        if (shift > 0.5) shift = 0.5;
+        else if (shift < -0.5) shift = -0.5;
+      }
+    }
+    const period = bestLag + shift;
+    if (!(period > 0)) return;
+    const freq = sr / period;
+    if (!(freq >= MIN_PLAUSIBLE_HZ && freq <= MAX_FAST_HZ + 50)) return;
+
+    res.valid = true;
+    res.freq = freq;
+    res.clarity = bestVal;
+  }
+
+  /** Anti-aliased block-average decimation (boxcar) into dst. */
+  _decimate(src, srcOffset, length, decim, dst) {
+    if (decim <= 1) {
+      for (let i = 0; i < length; i++) dst[i] = src[srcOffset + i];
+      return length;
+    }
+    const outLen = Math.floor(length / decim);
+    const inv = 1 / decim;
+    for (let j = 0; j < outLen; j++) {
+      const b = srcOffset + j * decim;
+      let sum = 0;
+      for (let k = 0; k < decim; k++) sum += src[b + k];
+      dst[j] = sum * inv;
+    }
+    return outLen;
   }
 
   _isOctaveApart(a, b) {
@@ -396,10 +700,21 @@ class AutotuneProcessor extends AudioWorkletProcessor {
   }
 
   /**
-   * 3-frame median smoother + octave-jump hysteresis.
+   * 3-frame median smoother + voicing/octave-jump hysteresis.
    * Returns the smoothed frequency (0 when unvoiced) and updates this.voiced / this.clarity.
    */
   _acceptCandidate(valid, freq, clarity) {
+    if (valid) {
+      const minClarity = this.voiced ? CLARITY_STAY : CLARITY_ENTER;
+      if (!(clarity >= minClarity) || !(freq > 0) || !Number.isFinite(freq)) {
+        valid = false;
+        freq = 0;
+        clarity = 0;
+      }
+    } else {
+      clarity = 0;
+    }
+
     const ring = this.trackRing;
     let accepted = valid ? freq : 0;
 
@@ -477,7 +792,7 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     return 0;
   }
 
-  /** Snap a fractional MIDI note to the nearest note of the configured key/scale (mirrors src/music/scales.ts). */
+  /** Snap a fractional MIDI note to the nearest allowed scale note with boundary hysteresis. */
   _snap(midiFloat) {
     const key = this.keyRoot;
     const intervals = this.scaleIntervals;
@@ -497,9 +812,53 @@ class AutotuneProcessor extends AudioWorkletProcessor {
       }
     }
 
-    this.targetMidi = bestMidi;
-    this.centsError = (midiFloat - bestMidi) * 100;
-    this.targetHz = 440 * Math.pow(2, (bestMidi - 69) / 12);
+    let chosen = bestMidi;
+    if (this.hasLockedTarget) {
+      const locked = this.lockedTargetMidi;
+      const distLocked = Math.abs(midiFloat - locked);
+      if (bestMidi === locked) {
+        chosen = locked;
+        this.noteSwitchPending = 0;
+        this.noteSwitchCandidate = 0;
+      } else if (distLocked <= bestDist + 2 * NOTE_HYSTERESIS_SEMITONES) {
+        // Inside the hysteresis zone: keep the locked note.
+        chosen = locked;
+        this.noteSwitchPending = 0;
+        this.noteSwitchCandidate = 0;
+      } else if (
+        distLocked < bestDist + 0.55 &&
+        Math.abs(bestMidi - locked) <= 2
+      ) {
+        // Gray zone (~65-78 cents past the locked note, typical wide-vibrato
+        // peak) for an adjacent scale step: require 2 consecutive hops.
+        if (this.noteSwitchCandidate === bestMidi) this.noteSwitchPending++;
+        else {
+          this.noteSwitchCandidate = bestMidi;
+          this.noteSwitchPending = 1;
+        }
+        if (this.noteSwitchPending >= 2) {
+          chosen = bestMidi;
+          this.noteSwitchPending = 0;
+          this.noteSwitchCandidate = 0;
+        } else {
+          chosen = locked;
+        }
+      } else {
+        // Decisive move past the gray zone (or larger leap): switch on hop 1.
+        chosen = bestMidi;
+        this.noteSwitchPending = 0;
+        this.noteSwitchCandidate = 0;
+      }
+    } else {
+      this.noteSwitchPending = 0;
+      this.noteSwitchCandidate = 0;
+    }
+
+    this.lockedTargetMidi = chosen;
+    this.hasLockedTarget = true;
+    this.targetMidi = chosen;
+    this.centsError = (midiFloat - chosen) * 100;
+    this.targetHz = 440 * Math.pow(2, (chosen - 69) / 12);
   }
 
   _resetPitchState() {
@@ -521,6 +880,100 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     this.targetMidi = 0;
     this.targetHz = 0;
     this.centsError = 0;
+    this.hasLockedTarget = false;
+    this.lockedTargetMidi = 0;
+    this.centerMidi = 0;
+    this.centerValid = false;
+    this.lastTargetMidi = 0;
+    this.smoothPeriod = 0;
+    this.hangoverRemain = 0;
+    this.hangoverHolding = false;
+    this.heldWantRatio = 1;
+    this.noteSwitchPending = 0;
+    this.noteSwitchCandidate = 0;
+  }
+
+  /** Compute the pitch-synchronous shifter window and request a swap if it has drifted. */
+  _updateDesiredWindow() {
+    const target = this.targetWindowSamples;
+    const period = this.smoothPeriod;
+    let desired;
+
+    if (period > 0 && Number.isFinite(period)) {
+      let m = Math.round(target / (2 * period));
+      if (m < 1) m = 1;
+      let W = 2 * m * period;
+      if (W > this.maxWindow) {
+        m = Math.floor(this.maxWindow / (2 * period));
+        if (m < 1) m = 1;
+        W = 2 * m * period;
+        if (W > this.maxWindow) W = this.maxWindow;
+      }
+      desired = W;
+
+      const sep = this.windowSize * 0.5;
+      const mNear = Math.max(1, Math.round(sep / period));
+      const phaseErr = Math.abs(sep - mNear * period) / period;
+      const relDiff = Math.abs(desired - this.windowSize) / this.windowSize;
+      if (phaseErr > PHASE_ERR_SWAP_THRESHOLD || relDiff > WINDOW_REL_SWAP_THRESHOLD) {
+        this.pendingWindow = desired;
+      }
+    } else {
+      desired = target;
+      if (Math.abs(desired - this.windowSize) > 0.5) this.pendingWindow = desired;
+    }
+  }
+
+  _sanitizeWindow(W) {
+    if (!(W > 8) || !Number.isFinite(W)) W = this.targetWindowSamples;
+    let maxAllowed = this.maxWindow;
+    const centerCap = 2 * (this.centerDelay - D_MIN);
+    if (maxAllowed > centerCap) maxAllowed = centerCap;
+    if (W > maxAllowed) W = maxAllowed;
+    if (W < 8) W = 8;
+    return W;
+  }
+
+  /** Begin a phase-aligned crossfade from the current shifter window to a new one. */
+  _startWindowSwap(requested) {
+    let W = this._sanitizeWindow(requested);
+    const base2 = this.centerDelay - W * 0.5;
+    if (base2 < D_MIN) {
+      W = 2 * (this.centerDelay - D_MIN);
+      if (W < 8) W = 8;
+    }
+    const newBase = this.centerDelay - W * 0.5;
+
+    // Align the new shifter's waveform phase with the dominant current tap so
+    // the crossfade stays phase-coherent (no click, no comb dip).
+    // g1 = sin^2(pi * phase), g2 = cos^2(pi * phase): tap 1 is dominant for
+    // 0.25 <= phase < 0.75, tap 2 (phase +/- 0.5) is dominant elsewhere.
+    const period = this.smoothPeriod;
+    let newPhase = 0;
+    if (period > 1 && Number.isFinite(period)) {
+      let refPhase;
+      if (this.phase >= 0.25 && this.phase < 0.75) {
+        refPhase = this.phase;
+      } else {
+        refPhase = this.phase + 0.5;
+        if (refPhase >= 1) refPhase -= 1;
+      }
+      const refDelay = this.baseDelay + refPhase * this.windowSize;
+      // Center the new shifter's dominant tap 1 near swapPhase = 0.5 so it is
+      // phase-aligned with the dominant current tap and has maximum timing
+      // headroom in both directions during the 12 ms crossfade.
+      const r = refDelay - (newBase + 0.5 * W);
+      let rem = r - Math.round(r / period) * period; // wrapped to [-period/2, +period/2]
+      newPhase = 0.5 + rem / W;
+      if (newPhase >= 1 || newPhase < 0) newPhase -= Math.floor(newPhase);
+    }
+
+    this.swapActive = true;
+    this.swapPos = 0;
+    this.swapWindow = W;
+    this.swapBase = newBase;
+    this.swapPhase = newPhase;
+    this.pendingWindow = 0;
   }
 
   /** One pitch-detection hop: dual-window MPM + candidate fusion + smoothing + snapping. */
@@ -529,11 +982,16 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     const hop = this.hopCount;
     this.hopCount = hop + 1;
 
-    // Fast window: the most recent 1024 samples, covering 120 Hz .. 1200 Hz.
-    const fastOffset = ANALYSIS_SIZE - FAST_WINDOW;
-    const fastMinLag = Math.max(2, Math.floor(sr / MAX_FAST_HZ));
-    const fastMaxLag = Math.min(FAST_WINDOW - 3, Math.floor(sr / MIN_FAST_HZ));
-    this._detect(fastOffset, FAST_WINDOW, fastMinLag, fastMaxLag, this.fastRes);
+    // Extract the most recent lowWindow samples from the circular analysis buffer
+    // into a linear scratch frame (once per hop, not per quantum).
+    const analysis = this.analysis;
+    const analysisMask = this.analysisMask;
+    const lowWindow = this.lowWindow;
+    const frame = this.frame;
+    const start = (this.analysisWrite - lowWindow + this.analysisSize) & analysisMask;
+    const first = Math.min(lowWindow, this.analysisSize - start);
+    for (let i = 0; i < first; i++) frame[i] = analysis[start + i];
+    for (let i = first; i < lowWindow; i++) frame[i] = analysis[i - first];
 
     const fast = this.fastRes;
     const low = this.lowRes;
@@ -542,15 +1000,64 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     cand.freq = 0;
     cand.clarity = 0;
 
-    // Low window: the full 2048 samples, covering 80 Hz .. 132 Hz, evaluated on alternate
-    // hops and only when the fast window lands in (or falls out of) the low zone. This
-    // keeps the heavy 2048-sample NSDF off the hot path for normal singing registers.
-    const fastInLowZone = !fast.valid || fast.freq <= LOW_ZONE_HZ;
+    // Fast window: most recent ~21 ms, covering ~120 Hz .. 1200 Hz.
+    const fastOffset = lowWindow - this.fastWindow;
+    if (this.decimFast === 1) {
+      this._detectBuffer(
+        frame,
+        fastOffset,
+        this.fastWindow,
+        this.fastMinLag,
+        this.fastMaxLag,
+        sr,
+        this.nsdfFast,
+        fast,
+      );
+    } else {
+      const fastW = this._decimate(
+        frame,
+        fastOffset,
+        this.fastWindow,
+        this.decimFast,
+        this.fastDecim,
+      );
+      this._detectBuffer(
+        this.fastDecim,
+        0,
+        fastW,
+        this.fastMinLag,
+        this.fastMaxLag,
+        sr / this.decimFast,
+        this.nsdfFast,
+        fast,
+      );
+      if (fast.valid) {
+        const coarseFreq = fast.freq;
+        this._refineFullRate(frame, fastOffset, this.fastWindow, coarseFreq, fast, this.decimFast);
+      }
+    }
+
+    // Low window: full ~43 ms history, coarse decimated scan + full-rate refine,
+    // covering 70 .. 160 Hz. Runs whenever the fast result could be a harmonic
+    // of a low fundamental (<= 500 Hz) or when the fast window fails.
     let lowComputed = false;
-    if (hop % LOW_WINDOW_EVERY === 0 && fastInLowZone) {
-      const lowMinLag = Math.max(2, Math.floor(sr / MAX_LOW_HZ));
-      const lowMaxLag = Math.min(MAX_NSDF_LAG - 1, LOW_WINDOW - 3, Math.ceil(sr / MIN_LOW_HZ) + 1);
-      this._detect(0, LOW_WINDOW, lowMinLag, lowMaxLag, low);
+    const needLow = !fast.valid || fast.freq <= LOW_CHECK_MAX_HZ;
+    if (needLow) {
+      const lowW = this._decimate(frame, 0, lowWindow, this.decimLow, this.lowDecim);
+      this._detectBuffer(
+        this.lowDecim,
+        0,
+        lowW,
+        this.lowMinLag,
+        this.lowMaxLag,
+        sr / this.decimLow,
+        this.nsdfLow,
+        low,
+      );
+      if (low.valid) {
+        const coarseFreq = low.freq;
+        this._refineFullRate(frame, 0, lowWindow, coarseFreq, low, this.decimLow);
+      }
       this.lastLowValid = low.valid;
       this.lastLowFreq = low.freq;
       this.lastLowClarity = low.clarity;
@@ -558,11 +1065,50 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     }
 
     if (lowComputed) {
-      // The 2048-sample window also correlates at integer multiples of any period, so it
-      // is only trusted in the low zone (and only when its clarity is competitive).
-      const preferLow =
-        low.valid && (!fast.valid || low.clarity >= fast.clarity - 0.08);
-      if (preferLow) {
+      if (low.valid && fast.valid) {
+        const ratio = fast.freq / low.freq;
+        if (ratio >= 0.80 && ratio <= 1.25) {
+          // Same fundamental: the longer low window gives the cleaner estimate.
+          if (low.clarity >= fast.clarity - 0.10) {
+            cand.valid = true;
+            cand.freq = low.freq;
+            cand.clarity = low.clarity;
+          } else {
+            cand.valid = true;
+            cand.freq = fast.freq;
+            cand.clarity = fast.clarity;
+          }
+        } else if (ratio >= 1.75 && ratio <= 3.40) {
+          // Fast may be a 2nd/3rd harmonic artifact of the low fundamental.
+          // Only demote fast when the low peak is genuinely more periodic.
+          // Guard against false subharmonic locks on sustained noisy/breathy
+          // notes: when fast still matches the note we are already tracking
+          // and the low window merely has a noise-averaging clarity edge,
+          // keep the tracked fundamental instead of dropping an octave.
+          const fastMatchesTracked =
+            this.voiced &&
+            this.lastVoicedFreq > 0 &&
+            Math.abs(fast.freq - this.lastVoicedFreq) / this.lastVoicedFreq < 0.06 &&
+            low.clarity < fast.clarity + 0.20;
+          if (!fastMatchesTracked && low.clarity >= fast.clarity + SUBHARMONIC_MARGIN - 0.005) {
+            cand.valid = true;
+            cand.freq = low.freq;
+            cand.clarity = low.clarity;
+          } else {
+            cand.valid = true;
+            cand.freq = fast.freq;
+            cand.clarity = fast.clarity;
+          }
+        } else if (low.clarity >= fast.clarity + 0.12 && low.freq < fast.freq) {
+          cand.valid = true;
+          cand.freq = low.freq;
+          cand.clarity = low.clarity;
+        } else {
+          cand.valid = true;
+          cand.freq = fast.freq;
+          cand.clarity = fast.clarity;
+        }
+      } else if (low.valid) {
         cand.valid = true;
         cand.freq = low.freq;
         cand.clarity = low.clarity;
@@ -570,43 +1116,139 @@ class AutotuneProcessor extends AudioWorkletProcessor {
         cand.valid = true;
         cand.freq = fast.freq;
         cand.clarity = fast.clarity;
-      } else if (low.valid) {
-        cand.valid = true;
-        cand.freq = low.freq;
-        cand.clarity = low.clarity;
       }
-    } else if (fast.valid && fast.freq > LOW_ZONE_HZ) {
-      // Cached low-note estimate is stale once the voice is clearly above the low zone.
-      this.lastLowValid = false;
-      cand.valid = true;
-      cand.freq = fast.freq;
-      cand.clarity = fast.clarity;
-    } else if (this.lastLowValid) {
-      // Between low-window hops, reuse the cached low-note estimate instead of a boundary artifact.
-      cand.valid = true;
-      cand.freq = this.lastLowFreq;
-      cand.clarity = this.lastLowClarity;
     } else if (fast.valid) {
       cand.valid = true;
       cand.freq = fast.freq;
       cand.clarity = fast.clarity;
     }
 
-    const freq = cand.valid
-      ? this._acceptCandidate(true, cand.freq, cand.clarity)
-      : this._acceptCandidate(false, 0, 0);
+    const wasVoiced = this.voiced;
+    const prevVoicedFreq = this.lastVoicedFreq;
+    const prevClarity = this.clarity;
+    const ring = this.trackRing;
+    const prevRing0 = ring[0];
+    const prevRing1 = ring[1];
+    const prevRing2 = ring[2];
+    const prevTrackWrite = this.trackWrite;
+    const hopSec = (this.hopQuanta * QUANTUM) / sr;
 
-    if (freq > 0 && this.voiced) {
+    // On a noisy/breathy held note, a very low-clarity pitch estimate that jumps
+    // wildly away from the established pitch is unreliable: do not feed it into
+    // the voicing tracker (bounded by the hangover window). Normal vibrato and
+    // moderate-clarity real-mic note changes are never blocked.
+    let candidateOutlier = false;
+    if (
+      cand.valid &&
+      wasVoiced &&
+      this.voiced &&
+      this.hasLockedTarget &&
+      this.detectedMidi > 0 &&
+      cand.clarity > 0 &&
+      cand.clarity < CLARITY_CONFIDENT &&
+      this.hangoverRemain > hopSec
+    ) {
+      const candidateMidi = 69 + 12 * Math.log2(cand.freq / 440);
+      if (Math.abs(candidateMidi - this.detectedMidi) > 1.5) {
+        candidateOutlier = true;
+      }
+    }
+
+    const freq =
+      cand.valid && !candidateOutlier
+        ? this._acceptCandidate(true, cand.freq, cand.clarity)
+        : this._acceptCandidate(false, 0, 0);
+
+    let lowClarityOutlier = false;
+    if (
+      freq > 0 &&
+      this.voiced &&
+      wasVoiced &&
+      this.hasLockedTarget &&
+      this.detectedMidi > 0 &&
+      this.clarity > 0 &&
+      this.clarity < CLARITY_CONFIDENT &&
+      this.hangoverRemain > hopSec
+    ) {
+      const candidateMidi = 69 + 12 * Math.log2(freq / 440);
+      if (Math.abs(candidateMidi - this.detectedMidi) > 1.5) {
+        lowClarityOutlier = true;
+      }
+    }
+
+    if (freq > 0 && this.voiced && lowClarityOutlier) {
+      this.hangoverRemain -= hopSec;
+      this.hangoverHolding = true;
+      this.lastVoicedFreq = prevVoicedFreq;
+      this.clarity = prevClarity;
+      ring[0] = prevRing0;
+      ring[1] = prevRing1;
+      ring[2] = prevRing2;
+      this.trackWrite = prevTrackWrite;
+    } else if (freq > 0 && this.voiced) {
       const midi = 69 + 12 * Math.log2(freq / 440);
       this._snap(midi);
       this.detectedHz = freq;
       this.detectedMidi = midi;
+      this.hangoverRemain = VOICING_HANGOVER_SEC;
+      this.hangoverHolding = false;
+
+      if (!this.centerValid || this.targetMidi !== this.lastTargetMidi) {
+        // New note (or first voiced frame): start the slow center on this note.
+        this.centerMidi = midi;
+        this.centerValid = true;
+        this.smoothPeriod = sr / freq;
+      } else {
+        const centerAlpha = 1 - Math.exp(-hopSec / 0.18);
+        this.centerMidi += (midi - this.centerMidi) * centerAlpha;
+        // Tighter period tracking (~30 ms) keeps the shifter window phase-locked
+        // through fast glides, melismas and vibrato.
+        const periodAlpha = 1 - Math.exp(-hopSec / 0.030);
+        const instPeriod = sr / freq;
+        this.smoothPeriod += (instPeriod - this.smoothPeriod) * periodAlpha;
+      }
+      this.lastTargetMidi = this.targetMidi;
+      this._updateDesiredWindow();
+    } else if (
+      wasVoiced &&
+      this.gateOpen &&
+      this.sibEnv < 0.35 &&
+      this.hangoverRemain > 0 &&
+      this.hasLockedTarget
+    ) {
+      // Voicing hangover / pitch hold: real-mic clarity dips on note tails,
+      // breathy vowels and formant transitions should not release the note.
+      this.hangoverRemain -= hopSec;
+      if (this.hangoverRemain > 0) {
+        this.voiced = true;
+        this.hangoverHolding = true;
+        this.lastVoicedFreq = prevVoicedFreq;
+        this.clarity = prevClarity;
+        // Hold targetMidi/targetHz/detectedMidi/detectedHz/centsError and
+        // lastTargetMidi/center/smoothPeriod unchanged.
+      } else {
+        this.hangoverRemain = 0;
+        this.hangoverHolding = false;
+        this.detectedHz = 0;
+        this.detectedMidi = 0;
+        this.targetMidi = 0;
+        this.targetHz = 0;
+        this.centsError = 0;
+        this.lastTargetMidi = 0;
+        this.centerValid = false;
+        this.smoothPeriod = 0;
+      }
     } else {
+      this.hangoverRemain = 0;
+      this.hangoverHolding = false;
       this.detectedHz = 0;
       this.detectedMidi = 0;
       this.targetMidi = 0;
       this.targetHz = 0;
       this.centsError = 0;
+      this.lastTargetMidi = 0;
+      this.centerValid = false;
+      this.smoothPeriod = 0;
     }
   }
 
@@ -618,83 +1260,198 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     const inputChannels = inputs[0];
     const outputChannels = outputs[0];
     const input = inputChannels && inputChannels.length > 0 ? inputChannels[0] : null;
-    const output = outputChannels && outputChannels.length > 0 ? outputChannels[0] : null;
     const inChunk = input || this.silence;
+    const inLen = inChunk.length;
+    const outChannelCount = outputChannels ? outputChannels.length : 0;
     const n = QUANTUM;
 
-    // ---- 1. Analysis history (always holds the last 2048 input samples) ----
+    // ---- 1. Detection scratch history + RMS + sibilance statistics ----
     const analysis = this.analysis;
-    analysis.copyWithin(0, n);
-    analysis.set(inChunk, ANALYSIS_SIZE - n);
+    const analysisMask = this.analysisMask;
+    const analysisSize = this.analysisSize;
+    let analysisWrite = this.analysisWrite;
 
-    // ---- 2. Input RMS + smoothed level + noise gate with hysteresis ----
-    let sumSq = 0;
-    if (input) {
-      for (let i = 0; i < n; i++) {
-        const v = input[i];
-        sumSq += v * v;
+    let detectEnergy = 0;
+    let hfEnergy = 0;
+    let crossings = 0;
+    let prevSample = this.lastInputSample;
+    let dcX1 = this.dcX1;
+    let dcY1 = this.dcY1;
+    let detectLp = this.detectLp;
+    let hfLp = this.hfLp;
+    const dcR = this.dcR;
+    const detAlpha = this.detectLpAlpha;
+    const hfAlpha = this.hfLpAlpha;
+
+    for (let i = 0; i < n; i++) {
+      const rawX = i < inLen ? inChunk[i] : 0;
+      // Fast finite guard: NaN/Infinity would otherwise poison delay/filter state.
+      const x = rawX - rawX === 0 ? rawX : 0;
+
+      // DC blocker + gentle low-pass on the detection copy (not the audio path).
+      const dcy = x - dcX1 + dcR * dcY1;
+      dcX1 = x;
+      dcY1 = dcy;
+
+      // Zero-crossing and energy stats on the DC-blocked signal so a DC offset
+      // cannot mask or fake sibilance.
+      if ((dcy >= 0 && prevSample < 0) || (dcy < 0 && prevSample >= 0)) crossings++;
+      prevSample = dcy;
+
+      const dcy2 = dcy * dcy;
+      detectEnergy += dcy2;
+
+      detectLp += detAlpha * (dcy - detectLp);
+      analysis[analysisWrite] = detectLp;
+      analysisWrite = (analysisWrite + 1) & analysisMask;
+
+      // High-passed energy (relative to DC-blocked copy) for sibilance detection.
+      hfLp += hfAlpha * (dcy - hfLp);
+      const hf = dcy - hfLp;
+      hfEnergy += hf * hf;
+    }
+    // Flush filter state into zero before it can decay into denormals.
+    if (detectLp < 1e-15 && detectLp > -1e-15) detectLp = 0;
+    if (hfLp < 1e-15 && hfLp > -1e-15) hfLp = 0;
+    if (dcY1 < 1e-15 && dcY1 > -1e-15) dcY1 = 0;
+    if (dcX1 < 1e-15 && dcX1 > -1e-15) dcX1 = 0;
+    if (prevSample < 1e-15 && prevSample > -1e-15) prevSample = 0;
+
+    this.analysisWrite = analysisWrite;
+    this.lastInputSample = prevSample;
+    this.dcX1 = dcX1;
+    this.dcY1 = dcY1;
+    this.detectLp = detectLp;
+    this.hfLp = hfLp;
+
+    // DC-blocked RMS drives both the noise gate and telemetry so a DC offset
+    // cannot keep the gate permanently open during silence.
+    const rms = Math.sqrt(detectEnergy / n);
+    this.rms = rms;
+
+    // Smooth sibilance / unvoiced-consonant ducking envelope (DC-immune).
+    let sibMetric = 0;
+    if (detectEnergy > 1e-8) {
+      const zcrHz = (crossings * this.sr) / (2 * n);
+      const hfRatio = hfEnergy / detectEnergy;
+      if (zcrHz >= 1900) {
+        let zs = (zcrHz - 1700) / 2500;
+        if (zs < 0) zs = 0;
+        else if (zs > 1) zs = 1;
+        // Real "s"/"sh"/"t"/"k" noise sits at hfRatio ~0.35-0.50 while voiced
+        // vowels sit near ~0.01, so saturate the high-frequency cue by ~0.36.
+        let hs = (hfRatio - 0.20) / 0.16;
+        if (hs < 0) hs = 0;
+        else if (hs > 1) hs = 1;
+        sibMetric = zs * hs;
+        // Protect held airy/breathy voiced notes from false sibilance ducking,
+        // but let very high-ZCR consonants duck fully regardless.
+        if (this.voiced && this.clarity > 0.45 && zcrHz < 3400) {
+          const protect = clampValue((this.clarity - 0.42) / 0.25, 0, 1);
+          const notExtremeNoise = clampValue((3400 - zcrHz) / 1000, 0, 1);
+          sibMetric *= 1 - 0.90 * protect * notExtremeNoise;
+        }
       }
     }
-    const rms = Math.sqrt(sumSq / n);
-    this.rms = rms;
+    let sibEnv = this.sibEnv;
+    if (sibMetric > sibEnv) sibEnv += (sibMetric - sibEnv) * this.sibAttackCoeff;
+    else sibEnv += (sibMetric - sibEnv) * this.sibReleaseCoeff;
+    if (sibEnv < 0.001) sibEnv = 0;
+    this.sibEnv = sibEnv;
+
+    // ---- 2. Noise gate with hysteresis ----
     const levelDb = 20 * Math.log10(rms > RMS_FLOOR ? rms : RMS_FLOOR);
-    this.levelDbSmooth += (levelDb - this.levelDbSmooth) * 0.45;
+    this.levelDbSmooth += (levelDb - this.levelDbSmooth) * this.levelSmoothCoeff;
     if (this.gateOpen) {
       if (this.levelDbSmooth < this.gateCloseDb) this.gateOpen = false;
     } else if (this.levelDbSmooth > this.gateOpenDb) {
       this.gateOpen = true;
     }
 
+    // Clear any pitch hold immediately on gate close or strong sibilance.
+    if (!this.gateOpen || sibEnv >= 0.45) {
+      this.hangoverRemain = 0;
+      this.hangoverHolding = false;
+    }
+
     // ---- 3. Pitch detection schedule ----
     this.quantumCount++;
-    if (this.quantumCount >= HOP_QUANTA) {
+    if (this.quantumCount >= this.hopQuanta) {
       this.quantumCount = 0;
       if (this.gateOpen) this._runPitchHop();
       else this._resetPitchState();
     }
 
-    // ---- 4. Resolve a pending shifter window-size change while the wet path is silent ----
-    if (this.pendingWindow !== 0 && this.wetMix < 0.004) {
-      this.windowSize = this.pendingWindow;
-      this.pendingWindow = 0;
+    // ---- 4. Retune the pitch-synchronous shifter window (crossfaded) ----
+    if (this.pendingWindow !== 0 && !this.swapActive && this.wetMix < 0.001) {
+      const w = this._sanitizeWindow(this.pendingWindow);
+      this.windowSize = w;
+      this.baseDelay = this.centerDelay - w * 0.5;
+      if (this.baseDelay < D_MIN) this.baseDelay = D_MIN;
       this.phase = 0;
+      this.pendingWindow = 0;
+    }
+    if (this.pendingWindow !== 0 && !this.swapActive) {
+      this._startWindowSwap(this.pendingWindow);
     }
 
     // ---- 5. Desired pitch-shift ratio and wet/dry mix for this quantum ----
     const voiced = this.voiced && this.gateOpen;
-    const active = voiced && this.autotuneEnabled && this.pendingWindow === 0;
+    const active = voiced && this.autotuneEnabled;
 
     let wantRatio = 1;
     if (active) {
-      const deltaMidi = this.targetMidi - this.detectedMidi;
-      wantRatio = Math.pow(2, (deltaMidi * this.effectiveStrength) / 12);
-      if (wantRatio < 0.5) wantRatio = 0.5;
-      else if (wantRatio > 2) wantRatio = 2;
+      if (this.hangoverHolding) {
+        // Pitch hold: keep the last valid correction ratio steady.
+        wantRatio = this.heldWantRatio;
+      } else {
+        const fastError = this.targetMidi - this.detectedMidi;
+        const slowError =
+          this.targetMidi - (this.centerValid ? this.centerMidi : this.detectedMidi);
+        const h = this.humanize;
+        const errMidi = this.effectiveStrength * ((1 - h) * fastError + h * slowError);
+        const r = Math.pow(2, errMidi / 12);
+        wantRatio = r < 0.5 ? 0.5 : r > 2 ? 2 : r;
+        this.heldWantRatio = wantRatio;
+      }
     }
-
-    let wantWet = 0;
-    if (active) {
-      const shift = Math.abs(wantRatio - 1);
-      wantWet = clampValue((shift - DRY_ZONE_RATIO) / (FULL_WET_RATIO - DRY_ZONE_RATIO), 0, 1);
-    }
+    const shiftMag = wantRatio >= 1 ? wantRatio - 1 : 1 - wantRatio;
     const ratioCoeff = active ? this.ratioCoeff : this.releaseCoeff;
 
-    // ---- 6. Per-sample DSP: gate envelope + dual-tap Hann-windowed pitch shifter ----
+    // ---- 6. Per-sample DSP: gate/ratio/wet smoothing, cubic dual-tap shifter ----
     const ring = this.ring;
-    const halfW = this.windowSize * 0.5;
-    const phaseScale = 1 / halfW;
+    const ringSize = this.ringSize;
+    const ringMask = this.ringMask;
     const gateTarget = this.gateOpen ? 1 : 0;
     const gateCoeff = gateTarget > 0 ? this.gateAttackCoeff : this.gateReleaseCoeff;
-    const wetCoeff = this.wetCoeff;
+    const wetAttackCoeff = this.wetAttackCoeff;
+    const wetReleaseCoeff = this.wetReleaseCoeff;
+    const wetDuckCoeff = this.wetDuckCoeff;
+    const corrFastCoeff = this.corrFastCoeff;
+    const corrSlowCoeff = this.corrSlowCoeff;
+    const sibDuck = 1 - sibEnv;
 
     let writeIdx = this.writeIdx;
     let phase = this.phase;
+    let windowSize = this.windowSize;
+    let invWindow = 1 / windowSize;
+    let baseDelay = this.baseDelay;
     let wet = this.wetMix;
+    let wetEngaged = this.wetEngaged;
     let ratio = this.smoothRatio;
     let gateEnv = this.gateEnv;
+    let corrEnv = this.corrEnv;
+
+    let swapActive = this.swapActive;
+    let swapPos = this.swapPos;
+    let swapWindow = this.swapWindow;
+    let swapBase = this.swapBase;
+    let swapPhase = this.swapPhase;
+    const swapStep = this.swapStep;
 
     for (let i = 0; i < n; i++) {
-      const x = inChunk[i];
+      const rawX = i < inLen ? inChunk[i] : 0;
+      const x = rawX - rawX === 0 ? rawX : 0;
       ring[writeIdx] = x;
 
       // Gate envelope (fast attack, slow release)
@@ -705,58 +1462,111 @@ class AutotuneProcessor extends AudioWorkletProcessor {
       if (ratio < 0.5) ratio = 0.5;
       else if (ratio > 2) ratio = 2;
 
-      // Smooth wet/dry crossfade
-      wet += (wantWet - wet) * wetCoeff;
+      // Peak-hold correction envelope (quick attack, slow release) so vibrato
+      // keeps the wet path engaged while a truly in-tune note fades to dry.
+      if (shiftMag > corrEnv) corrEnv += (shiftMag - corrEnv) * corrFastCoeff;
+      else corrEnv += (shiftMag - corrEnv) * corrSlowCoeff;
+
+      // Wet engagement is latched for the entire held voiced note: engage
+      // above ~3.5 cents of correction, stay 100% wet until the note ends
+      // (no mid-note wet/dry toggling). Notes that start dead-on in tune
+      // never engage and stay 100% transparent dry.
+      if (active) {
+        if (!wetEngaged && corrEnv > WET_ENGAGE_RATIO) wetEngaged = true;
+      } else {
+        wetEngaged = false;
+      }
+      const wetTarget = active && wetEngaged ? sibDuck : 0;
+      let wetCoeff;
+      if (wetTarget > wet) wetCoeff = wetAttackCoeff;
+      else if (active && wetEngaged) wetCoeff = wetDuckCoeff; // sibilance duck
+      else wetCoeff = wetReleaseCoeff; // smooth in-tune / bypass release
+      wet += (wetTarget - wet) * wetCoeff;
       if (wet < 0.00002) wet = 0;
       else if (wet > 0.99998) wet = 1;
 
-      // Advance the tap phase: delay must grow at (1 - ratio) samples per sample so the
-      // read pointer travels at `ratio` x the write pointer speed.
-      phase += (1 - ratio) * phaseScale;
-      if (phase >= 1 || phase < 0) phase -= Math.floor(phase);
-
-      // Tap 1 at delay D_MIN + phase * (W / 2), tap 2 at phase + 0.5 (wrapped).
-      // Hann gains: g1 = sin^2(pi * phase) = 0.5 - 0.5 cos(2 pi phase), g2 = 1 - g1.
+      // Dual pitch-synchronous taps separated by half the window (an integer
+      // number of pitch periods), crossfaded with a Hann (sin^2/cos^2) window.
+      const phi2 = phase < 0.5 ? phase + 0.5 : phase - 0.5;
       const c = Math.cos(TWO_PI * phase);
       const g1 = 0.5 - 0.5 * c;
       const g2 = 0.5 + 0.5 * c;
-      let phi2 = phase + 0.5;
-      if (phi2 >= 1) phi2 -= 1;
+      const d1 = baseDelay + phase * windowSize;
+      const d2 = baseDelay + phi2 * windowSize;
+      const s1 = cubicRead(ring, ringSize, ringMask, writeIdx, d1);
+      const s2 = cubicRead(ring, ringSize, ringMask, writeIdx, d2);
+      let shifted = s1 * g1 + s2 * g2;
 
-      let p1 = writeIdx - (D_MIN + phase * halfW);
-      if (p1 < 0) p1 += RING_SIZE;
-      const i1 = p1 | 0;
-      const f1 = p1 - i1;
-      let j1 = i1 + 1;
-      if (j1 >= RING_SIZE) j1 = 0;
-      const a1 = ring[i1];
-      const s1 = a1 + (ring[j1] - a1) * f1;
+      if (swapActive) {
+        const sphi2 = swapPhase < 0.5 ? swapPhase + 0.5 : swapPhase - 0.5;
+        const sc = Math.cos(TWO_PI * swapPhase);
+        const sg1 = 0.5 - 0.5 * sc;
+        const sg2 = 0.5 + 0.5 * sc;
+        const sd1 = swapBase + swapPhase * swapWindow;
+        const sd2 = swapBase + sphi2 * swapWindow;
+        const n1 = cubicRead(ring, ringSize, ringMask, writeIdx, sd1);
+        const n2 = cubicRead(ring, ringSize, ringMask, writeIdx, sd2);
+        const yNew = n1 * sg1 + n2 * sg2;
+        let mix = swapPos;
+        if (mix < 0) mix = 0;
+        else if (mix > 1) mix = 1;
+        const mixS = mix * mix * (3 - 2 * mix);
+        shifted = shifted * (1 - mixS) + yNew * mixS;
+      }
 
-      let p2 = writeIdx - (D_MIN + phi2 * halfW);
-      if (p2 < 0) p2 += RING_SIZE;
-      const i2 = p2 | 0;
-      const f2 = p2 - i2;
-      let j2 = i2 + 1;
-      if (j2 >= RING_SIZE) j2 = 0;
-      const a2 = ring[i2];
-      const s2 = a2 + (ring[j2] - a2) * f2;
+      let out = (x + (shifted - x) * wet) * gateEnv;
+      if (out !== out || out === Infinity || out === -Infinity) out = 0;
+      for (let ch = 0; ch < outChannelCount; ch++) {
+        const oc = outputChannels[ch];
+        if (oc && i < oc.length) oc[i] = out;
+      }
 
-      const shifted = s1 * g1 + s2 * g2;
-      if (output) output[i] = (x + (shifted - x) * wet) * gateEnv;
+      // Advance the read pointers (delay changes at 1 - ratio samples/sample).
+      const oneMinusRatio = 1 - ratio;
+      phase += oneMinusRatio * invWindow;
+      if (phase >= 1 || phase < 0) phase -= Math.floor(phase);
 
-      writeIdx++;
-      if (writeIdx >= RING_SIZE) writeIdx = 0;
+      if (swapActive) {
+        swapPhase += oneMinusRatio / swapWindow; // same ratio, new window width
+        if (swapPhase >= 1 || swapPhase < 0) swapPhase -= Math.floor(swapPhase);
+        swapPos += swapStep;
+        if (swapPos >= 1) {
+          windowSize = swapWindow;
+          baseDelay = swapBase;
+          phase = swapPhase;
+          invWindow = 1 / windowSize;
+          swapActive = false;
+        }
+      }
+
+      writeIdx = (writeIdx + 1) & ringMask;
     }
+
+    // Flush smoothing envelopes into exact 0/1 states when negligible (denormals).
+    if (gateEnv < 1e-12) gateEnv = 0;
+    else if (1 - gateEnv < 1e-12) gateEnv = 1;
+    if (corrEnv < 1e-12) corrEnv = 0;
+    if (ratio > 1 && ratio - 1 < 1e-12) ratio = 1;
+    else if (ratio < 1 && 1 - ratio < 1e-12) ratio = 1;
 
     this.writeIdx = writeIdx;
     this.phase = phase;
+    this.windowSize = windowSize;
+    this.baseDelay = baseDelay;
     this.wetMix = wet;
+    this.wetEngaged = wetEngaged;
     this.smoothRatio = ratio;
     this.gateEnv = gateEnv;
+    this.corrEnv = corrEnv;
+    this.swapActive = swapActive;
+    this.swapPos = swapPos;
+    this.swapWindow = swapWindow;
+    this.swapBase = swapBase;
+    this.swapPhase = swapPhase;
 
-    // ---- 7. Throttled telemetry (every 6 render quanta) ----
+    // ---- 7. Throttled telemetry (every ~15 ms) ----
     this.telemetryCounter++;
-    if (this.telemetryCounter >= TELEMETRY_QUANTA) {
+    if (this.telemetryCounter >= this.telemetryQuanta) {
       this.telemetryCounter = 0;
       this.port.postMessage({
         type: 'telemetry',

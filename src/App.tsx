@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { ListMusic, MicVocal } from 'lucide-react';
 import { audioEngine } from './audio/AudioEngine';
+import { tabKeyDetector } from './audio/TabKeyDetector';
 import { performanceEngine } from './scoring/PerformanceEngine';
 import { CURATED_TRACKS } from './youtube/curatedTracks';
 import { useAppStore } from './store/useAppStore';
@@ -64,6 +65,23 @@ export function App() {
   const micMuted = useAppStore((s) => s.micMuted);
   const monitorEnabled = useAppStore((s) => s.monitorEnabled);
   const lastRecordingId = useAppStore((s) => s.lastRecording?.id ?? null);
+  const currentTrackId = useAppStore((s) => s.currentTrack?.id ?? null);
+
+  /* ------------------------------------------------------------------ */
+  /*  Tab-audio key detection lifecycle                                  */
+  /* ------------------------------------------------------------------ */
+  useEffect(() => {
+    const { status, detectedKeyRoot } = useAppStore.getState().keyDetection;
+    if (status === 'listening' || detectedKeyRoot !== null) {
+      tabKeyDetector.reset();
+    }
+  }, [currentTrackId]);
+
+  useEffect(() => {
+    return () => {
+      tabKeyDetector.stop();
+    };
+  }, []);
 
   /* ------------------------------------------------------------------ */
   /*  Initial load: first curated track cued (paused) + rich queue       */
@@ -231,37 +249,27 @@ export function App() {
         : 'pointer-events-none absolute inset-x-3 bottom-2.5 top-3 z-10 sm:inset-x-4';
 
   return (
-    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-[#070812] text-slate-100">
-      {/* Ambient studio backdrop */}
-      <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden" aria-hidden="true">
-        <div className="absolute -left-48 -top-48 h-[560px] w-[560px] rounded-full bg-violet-600/20 blur-[150px]" />
-        <div className="absolute -right-40 top-1/4 h-[520px] w-[520px] rounded-full bg-fuchsia-600/15 blur-[150px]" />
-        <div className="absolute -bottom-56 left-1/3 h-[460px] w-[680px] rounded-full bg-cyan-500/10 blur-[160px]" />
-        <div className="absolute inset-0 opacity-[0.03] [background-image:linear-gradient(rgba(255,255,255,0.7)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.7)_1px,transparent_1px)] [background-size:56px_56px]" />
-      </div>
-
+    <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-[#0C0C0E] text-[#F2EFE9]">
       {/* Header (also renders the floating "Exit Clean Stage" pill in OBS mode) */}
       <TopBar />
 
-      {/* Workspace: stage + right rail */}
+      {/* Workspace: stage + right console */}
       <div className="relative z-10 flex min-h-0 flex-1">
         <main className="relative flex min-w-0 flex-1 flex-col">
           {/* Stage canvas + overlays */}
           <section
-            className="relative min-h-0 flex-1 overflow-hidden bg-[#05060f]"
+            className="relative min-h-0 flex-1 overflow-hidden bg-[#0A0A0C]"
             aria-label="Karaoke stage"
           >
-            {/* Moody studio backdrop: visible around the theater frame and behind the overlays */}
+            {/* Subtle warm overhead tungsten pool — single deliberate stage cue */}
             <div
-              className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+              className="pointer-events-none absolute inset-0 z-0"
               aria-hidden="true"
-            >
-              <div className="absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_0%,rgba(88,28,135,0.45)_0%,rgba(16,14,42,0.8)_42%,rgba(7,8,18,1)_100%)]" />
-              <div className="absolute left-1/2 top-[28%] h-[520px] w-[820px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-violet-600/20 blur-[130px]" />
-              <div className="absolute -bottom-40 left-[10%] h-[360px] w-[360px] rounded-full bg-fuchsia-600/15 blur-[120px]" />
-              <div className="absolute -bottom-40 right-[8%] h-[360px] w-[360px] rounded-full bg-cyan-500/12 blur-[120px]" />
-              <div className="absolute inset-0 opacity-[0.045] [background-image:linear-gradient(rgba(255,255,255,0.6)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.6)_1px,transparent_1px)] [background-size:44px_44px] [mask-image:radial-gradient(85%_75%_at_50%_45%,black,transparent)]" />
-            </div>
+              style={{
+                background:
+                  'radial-gradient(75% 48% at 50% 0%, rgba(245, 166, 35, 0.06) 0%, rgba(10, 10, 12, 0) 70%)',
+              }}
+            />
 
             {/* YouTube video stage (absolute; adapts to theater / backdrop / PiP) */}
             <YouTubeStage />
@@ -285,14 +293,14 @@ export function App() {
           {!cleanStageMode && <TransportBar />}
         </main>
 
-        {/* Right rail (hidden in Clean Stage / OBS mode) */}
+        {/* Right studio console (hidden in Clean Stage / OBS mode) */}
         {!cleanStageMode && (
           <aside
-            className="relative z-30 hidden w-[356px] shrink-0 flex-col border-l border-white/[0.07] bg-[#090a17]/85 shadow-[-24px_0_60px_rgba(0,0,0,0.35)] backdrop-blur-2xl lg:flex xl:w-[388px]"
-            aria-label="Studio rail"
+            className="relative z-30 hidden w-[348px] shrink-0 flex-col border-l border-[#26262C] bg-[#141417] lg:flex xl:w-[376px]"
+            aria-label="Studio console"
           >
-            {/* Rail tabs */}
-            <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-white/[0.07] px-3">
+            {/* Flat segmented console tabs */}
+            <div className="flex h-11 shrink-0 items-stretch border-b border-[#26262C]">
               {RAIL_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const active = rightRailTab === tab.id;
@@ -302,33 +310,39 @@ export function App() {
                     type="button"
                     onClick={() => setRightRailTab(tab.id)}
                     aria-pressed={active}
-                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] font-bold tracking-tight transition ${
+                    className={`relative flex flex-1 items-center justify-center gap-2 text-[13px] font-medium transition-colors ${
                       active
-                        ? 'bg-gradient-to-r from-fuchsia-500/20 to-violet-500/20 text-white shadow-[inset_0_0_0_1px_rgba(192,132,252,0.32)]'
-                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
+                        ? 'bg-[#1A1A1F] text-[#F2EFE9]'
+                        : 'text-[#9A968E] hover:bg-[#18181C] hover:text-[#F2EFE9]'
                     }`}
                   >
                     <Icon
-                      className={`h-3.5 w-3.5 ${active ? 'text-fuchsia-300' : 'text-slate-500'}`}
+                      className={`h-3.5 w-3.5 ${active ? 'text-[#F5A623]' : 'text-[#625F59]'}`}
                     />
                     {tab.label}
                     {tab.id === 'queue' && (
                       <span
-                        className={`ml-0.5 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums ${
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
                           active
-                            ? 'bg-fuchsia-400/25 text-fuchsia-100'
-                            : 'bg-white/[0.06] text-slate-400'
+                            ? 'bg-[#F5A623]/15 text-[#F5A623]'
+                            : 'bg-[#222228] text-[#9A968E]'
                         }`}
                       >
                         {queueLength}
                       </span>
+                    )}
+                    {active && (
+                      <span
+                        className="absolute inset-x-0 bottom-0 h-[2px] bg-[#F5A623]"
+                        aria-hidden="true"
+                      />
                     )}
                   </button>
                 );
               })}
             </div>
 
-            {/* Rail content */}
+            {/* Console content */}
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               {rightRailTab === 'studio' ? <VocalStudioPanel /> : <QueuePanel />}
             </div>

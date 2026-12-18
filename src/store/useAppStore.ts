@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   AudioDeviceInfo,
   HypeEvent,
+  KeyDetectionState,
   LyricsDoc,
   PerformanceStats,
   RecordingMode,
@@ -53,6 +54,20 @@ export const INITIAL_PERFORMANCE_STATS: PerformanceStats = {
   onKeyFrames: 0,
   lastJudgment: null,
   judgmentSeq: 0,
+};
+
+export const INITIAL_KEY_DETECTION_STATE: KeyDetectionState = {
+  status: 'idle',
+  error: null,
+  autoApply: false,
+  detectedKeyRoot: null,
+  detectedScale: null,
+  confidence: 0,
+  candidates: [],
+  isStable: false,
+  hasSignal: false,
+  framesAnalyzed: 0,
+  lastAutoAppliedKey: null,
 };
 
 let hypeCounter = 1;
@@ -112,6 +127,9 @@ interface AppState {
   lastRecording: SavedRecording | null;
   recordingReviewOpen: boolean;
 
+  // Live Key Detection (tab audio chromagram)
+  keyDetection: KeyDetectionState;
+
   // Actions
   setMicStatus: (status: AppState['micStatus'], error?: string | null) => void;
   setMicMuted: (muted: boolean) => void;
@@ -165,6 +183,10 @@ interface AppState {
   setRecordingMode: (mode: RecordingMode) => void;
   setLastRecording: (rec: SavedRecording | null) => void;
   setRecordingReviewOpen: (open: boolean) => void;
+
+  setKeyDetection: (patch: Partial<KeyDetectionState>) => void;
+  setKeyDetectionAutoApply: (autoApply: boolean) => void;
+  resetKeyDetectionReading: () => void;
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -214,6 +236,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   recordingStartTime: null,
   lastRecording: null,
   recordingReviewOpen: false,
+
+  keyDetection: { ...INITIAL_KEY_DETECTION_STATE },
 
   setMicStatus: (micStatus, micError = null) => set({ micStatus, micError }),
   setMicMuted: (micMuted) => set({ micMuted }),
@@ -350,7 +374,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setLyricsOffsetMs: (offsetMs) =>
     set((s) => {
       if (!s.lyrics) return s;
-      const clamped = Math.max(-15000, Math.min(15000, offsetMs));
+      const clamped = Math.max(-60000, Math.min(60000, Math.round(offsetMs)));
       return {
         lyrics: { ...s.lyrics, userOffsetMs: clamped },
       };
@@ -382,4 +406,31 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRecordingMode: (recordingMode) => set({ recordingMode }),
   setLastRecording: (lastRecording) => set({ lastRecording }),
   setRecordingReviewOpen: (recordingReviewOpen) => set({ recordingReviewOpen }),
+
+  setKeyDetection: (patch) =>
+    set((s) => ({
+      keyDetection: { ...s.keyDetection, ...patch },
+    })),
+  setKeyDetectionAutoApply: (autoApply) =>
+    set((s) => ({
+      keyDetection: {
+        ...s.keyDetection,
+        autoApply,
+        lastAutoAppliedKey: autoApply ? null : s.keyDetection.lastAutoAppliedKey,
+      },
+    })),
+  resetKeyDetectionReading: () =>
+    set((s) => ({
+      keyDetection: {
+        ...s.keyDetection,
+        detectedKeyRoot: null,
+        detectedScale: null,
+        confidence: 0,
+        candidates: [],
+        isStable: false,
+        hasSignal: false,
+        framesAnalyzed: 0,
+        lastAutoAppliedKey: null,
+      },
+    })),
 }));
