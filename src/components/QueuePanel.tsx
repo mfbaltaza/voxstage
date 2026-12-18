@@ -4,7 +4,6 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  FileMusic,
   ListMusic,
   Loader2,
   Play,
@@ -58,7 +57,6 @@ async function hydrateYouTubeTrack(videoId: string): Promise<TrackItem> {
   const hasTitle = Boolean(cleaned.title);
   const title = hasTitle ? cleaned.title : metadata.title || `YouTube Video ${videoId}`;
   const artist = cleaned.artist || metadata.channel || 'Unknown Artist';
-  const lrclibTrackName = cleaned.title || metadata.title;
 
   return {
     id: `youtube-${videoId}`,
@@ -68,9 +66,6 @@ async function hydrateYouTubeTrack(videoId: string): Promise<TrackItem> {
     thumbnailUrl: metadata.thumbnailUrl || thumbnailForVideo(videoId),
     keyRoot: 0, // C
     scale: 'major',
-    lrclibQuery: lrclibTrackName
-      ? { trackName: lrclibTrackName, artistName: cleaned.artist }
-      : undefined,
     isCurated: false,
   };
 }
@@ -103,7 +98,6 @@ export function QueuePanel() {
   const removeFromQueue = useAppStore((s) => s.removeFromQueue);
   const moveQueueItem = useAppStore((s) => s.moveQueueItem);
   const playNextInQueue = useAppStore((s) => s.playNextInQueue);
-  const setLyricsModalOpen = useAppStore((s) => s.setLyricsModalOpen);
 
   // ---- Song loader state ----
   const [input, setInput] = useState('');
@@ -368,21 +362,6 @@ export function QueuePanel() {
             <Search className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
             <span className="truncate">Search karaoke on YouTube</span>
           </a>
-
-          <button
-            type="button"
-            onClick={() => setLyricsModalOpen(true)}
-            disabled={!currentTrack}
-            title={
-              currentTrack
-                ? 'Search LRCLIB or paste custom timed lyrics'
-                : 'Load a song first to search or edit its lyrics'
-            }
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-[11.5px] font-semibold text-slate-300 transition hover:border-amber-300/50 hover:bg-amber-400/10 hover:text-amber-100 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <FileMusic className="h-3.5 w-3.5" />
-            Search / Edit Lyrics
-          </button>
         </div>
       </section>
 

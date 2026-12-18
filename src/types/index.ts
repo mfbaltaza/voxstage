@@ -89,40 +89,8 @@ export interface TrackItem {
   scale: ScaleId;
   bpm?: number;
   durationSec?: number;
-  lrclibQuery?: { trackName: string; artistName: string };
   notes?: string;
   isCurated?: boolean;
-}
-
-export interface LrcLine {
-  time: number; // seconds, normalized
-  text: string;
-}
-
-export interface LyricsDoc {
-  videoId: string;
-  source: 'none' | 'lrclib' | 'manual';
-  lrclibId?: number;
-  trackName?: string;
-  artistName?: string;
-  durationSec?: number;
-  rawLrc: string;
-  lines: LrcLine[];
-  plainLyrics?: string | null;
-  lrcOffsetMs: number;
-  userOffsetMs: number;
-  skippedLineCount: number;
-}
-
-export interface LrclibCandidate {
-  id: number;
-  trackName: string;
-  artistName: string;
-  albumName?: string;
-  duration: number;
-  instrumental: boolean;
-  plainLyrics: string | null;
-  syncedLyrics: string | null;
 }
 
 export interface AudioDeviceInfo {

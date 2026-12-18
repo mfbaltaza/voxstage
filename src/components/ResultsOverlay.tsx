@@ -133,7 +133,7 @@ export function ResultsOverlay({ className = '' }: ResultsOverlayProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return;
       const s = useAppStore.getState();
-      if (s.cleanStageMode || s.audioCheckOpen || s.recordingReviewOpen || s.lyricsModalOpen) {
+      if (s.cleanStageMode || s.audioCheckOpen || s.recordingReviewOpen) {
         return;
       }
       e.preventDefault();

@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { telemetryBuffer } from '../audio/telemetry';
 import { useAppStore } from '../store/useAppStore';
-import { fetchBestLyricsForTrack } from '../lyrics/lrclibClient';
 import { loadYouTubeIframeAPI } from '../youtube/youtubeApi';
 import type { YouTubePlayer } from '../youtube/youtubeApi';
 import { buildYouTubeKaraokeSearchUrl } from '../youtube/urlParser';
@@ -113,7 +112,6 @@ function clampVolume(volume: number): number {
  * - Mounts one YouTube IFrame Player that is never `display:none` and never
  *   smaller than 200x200 (the IFrame API minimum).
  * - Drives a smooth rAF playback clock in `telemetryBuffer`.
- * - Auto-fetches synced lyrics from LRCLIB on every track change.
  * - Offers one-click backup karaoke videos + a YouTube search link on embed errors.
  */
 export function YouTubeStage() {
@@ -128,8 +126,6 @@ export function YouTubeStage() {
   const resultsOpen = useAppStore((s) => s.resultsOpen);
 
   const setPlayerError = useAppStore((s) => s.setPlayerError);
-  const setLyrics = useAppStore((s) => s.setLyrics);
-  const setLyricsLoading = useAppStore((s) => s.setLyricsLoading);
   const setRightRailTab = useAppStore((s) => s.setRightRailTab);
   const requestPlayToggle = useAppStore((s) => s.requestPlayToggle);
 
@@ -585,48 +581,6 @@ export function YouTubeStage() {
   }, [applyDuration]);
 
   /* ------------------------------------------------------------------ */
-  /*  Auto-fetch synced lyrics whenever the track changes                */
-  /* ------------------------------------------------------------------ */
-
-  useEffect(() => {
-    let cancelled = false;
-
-    if (!currentTrack) {
-      setLyrics(null);
-      setLyricsLoading(false, null);
-      return;
-    }
-
-    setLyrics(null);
-    setLyricsLoading(true, null);
-
-    fetchBestLyricsForTrack(currentTrack)
-      .then((doc) => {
-        if (cancelled) return;
-        if (doc) {
-          setLyrics(doc);
-        } else {
-          setLyricsLoading(
-            false,
-            'No synced lyrics found on LRCLIB for this track. Click to search or paste LRC.'
-          );
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        console.warn('[VOXSTAGE] Lyrics lookup failed:', err);
-        setLyricsLoading(
-          false,
-          'Lyrics lookup failed. Check your connection or paste LRC manually.'
-        );
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentTrack, setLyrics, setLyricsLoading]);
-
-  /* ------------------------------------------------------------------ */
   /*  Error overlay actions                                              */
   /* ------------------------------------------------------------------ */
 
@@ -706,18 +660,10 @@ export function YouTubeStage() {
   /*
    * Layering strategy
    * -----------------
-   * In theater and backdrop modes the stage root and the frame deliberately do
-   * NOT create a stacking context (no z-index / transform on them), so each
-   * overlay picks its own layer inside the stage stacking context:
-   *
-   *   video (auto) < backdrop wash (z-1) < highway (z-10) < lyrics (z-20)
+   *   video (auto) < backdrop wash (z-1) < highway (z-10)
    *   < play button (z-25) < HUD (z-30) < error overlay (z-35) < hype (z-40)
    *
-   * That lets the play button and error actions float above the lyrics overlay
-   * while the lyrics stay readable (and their sync pill stays clickable) over
-   * the lower video edge. In PiP the whole frame is lifted to z-25.
-   *
-   * Geometry (kept in sync with App.tsx + LyricsOverlay.tsx):
+   * Geometry (kept in sync with App.tsx):
    * - theater: top 76px, height clamp(200px, 34%, 300px); pitch highway starts right below.
    * - pip: 300x200 docked top-right (comfortably above YouTube's 200x200 minimum).
    * - backdrop: full-bleed behind the stage overlays.
@@ -831,7 +777,7 @@ export function YouTubeStage() {
             </div>
           )}
 
-          {/* Paused / cued — floating play affordance, above lyrics, clear of the lyric text */}
+          {/* Paused / cued — floating play affordance */}
           {showPaused && (
             <div className="pointer-events-none absolute left-1/2 top-[25%] z-[25] -translate-x-1/2 -translate-y-1/2">
               <span

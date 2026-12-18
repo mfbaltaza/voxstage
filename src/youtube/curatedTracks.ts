@@ -18,7 +18,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 10, // Bb
     scale: 'major',
     bpm: 72,
-    lrclibQuery: { trackName: 'Bohemian Rhapsody', artistName: 'Queen' },
     isCurated: true,
   },
   {
@@ -31,7 +30,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 4, // E
     scale: 'major',
     bpm: 119,
-    lrclibQuery: { trackName: "Don't Stop Believin'", artistName: 'Journey' },
     isCurated: true,
   },
   {
@@ -44,7 +42,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 9, // A
     scale: 'major',
     bpm: 169,
-    lrclibQuery: { trackName: 'Take On Me', artistName: 'a-ha' },
     isCurated: true,
   },
   {
@@ -57,7 +54,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 1, // C# / Db
     scale: 'major',
     bpm: 148,
-    lrclibQuery: { trackName: 'Mr. Brightside', artistName: 'The Killers' },
     isCurated: true,
   },
   {
@@ -70,7 +66,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 9, // A
     scale: 'minor',
     bpm: 116,
-    lrclibQuery: { trackName: 'I Will Survive', artistName: 'Gloria Gaynor' },
     isCurated: true,
   },
   {
@@ -83,7 +78,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 0, // C
     scale: 'minor',
     bpm: 105,
-    lrclibQuery: { trackName: 'Rolling in the Deep', artistName: 'Adele' },
     isCurated: true,
   },
   {
@@ -96,7 +90,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 9, // A
     scale: 'major',
     bpm: 100,
-    lrclibQuery: { trackName: 'Dancing Queen', artistName: 'ABBA' },
     isCurated: true,
   },
   {
@@ -109,7 +102,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 0, // C
     scale: 'major',
     bpm: 69,
-    lrclibQuery: { trackName: 'Let It Be', artistName: 'The Beatles' },
     isCurated: true,
   },
   {
@@ -122,7 +114,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 6, // F#
     scale: 'minor',
     bpm: 87,
-    lrclibQuery: { trackName: 'Wonderwall', artistName: 'Oasis' },
     isCurated: true,
   },
   {
@@ -135,7 +126,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 7, // G
     scale: 'major',
     bpm: 92,
-    lrclibQuery: { trackName: 'Creep', artistName: 'Radiohead' },
     isCurated: true,
   },
   {
@@ -148,7 +138,6 @@ export const CURATED_TRACKS: TrackItem[] = [
     keyRoot: 4, // E
     scale: 'minor',
     bpm: 123,
-    lrclibQuery: { trackName: "Livin' on a Prayer", artistName: 'Bon Jovi' },
     isCurated: true,
   },
 ];

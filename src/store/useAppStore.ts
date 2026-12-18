@@ -3,7 +3,6 @@ import type {
   AudioDeviceInfo,
   HypeEvent,
   KeyDetectionState,
-  LyricsDoc,
   PerformanceStats,
   RecordingMode,
   RightRailTab,
@@ -103,12 +102,6 @@ interface AppState {
   playToggleSeq: number;
   restartSeq: number;
 
-  // Lyrics
-  lyrics: LyricsDoc | null;
-  lyricsLoading: boolean;
-  lyricsError: string | null;
-  lyricsModalOpen: boolean;
-
   // Stage & UI
   stageLayout: StageLayoutMode;
   rightRailTab: RightRailTab;
@@ -163,11 +156,6 @@ interface AppState {
   requestPlayToggle: () => void;
   requestRestart: () => void;
 
-  setLyrics: (doc: LyricsDoc | null) => void;
-  setLyricsLoading: (loading: boolean, error?: string | null) => void;
-  setLyricsOffsetMs: (offsetMs: number) => void;
-  setLyricsModalOpen: (open: boolean) => void;
-
   setStageLayout: (mode: StageLayoutMode) => void;
   setRightRailTab: (tab: RightRailTab) => void;
   setCleanStageMode: (clean: boolean) => void;
@@ -216,11 +204,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   seekRequestSec: null,
   playToggleSeq: 0,
   restartSeq: 0,
-
-  lyrics: null,
-  lyricsLoading: false,
-  lyricsError: null,
-  lyricsModalOpen: false,
 
   stageLayout: 'theater',
   rightRailTab: 'studio',
@@ -367,19 +350,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       resultsOpen: false,
       performance: { ...INITIAL_PERFORMANCE_STATS },
     })),
-
-  setLyrics: (lyrics) => set({ lyrics, lyricsLoading: false, lyricsError: null }),
-  setLyricsLoading: (lyricsLoading, lyricsError = null) =>
-    set({ lyricsLoading, lyricsError }),
-  setLyricsOffsetMs: (offsetMs) =>
-    set((s) => {
-      if (!s.lyrics) return s;
-      const clamped = Math.max(-60000, Math.min(60000, Math.round(offsetMs)));
-      return {
-        lyrics: { ...s.lyrics, userOffsetMs: clamped },
-      };
-    }),
-  setLyricsModalOpen: (lyricsModalOpen) => set({ lyricsModalOpen }),
 
   setStageLayout: (stageLayout) => set({ stageLayout }),
   setRightRailTab: (rightRailTab) => set({ rightRailTab }),

@@ -12,10 +12,8 @@ import { AudioCheckModal } from './components/AudioCheckModal';
 import { RecordingReviewModal } from './components/RecordingReviewModal';
 import { YouTubeStage } from './components/YouTubeStage';
 import { QueuePanel } from './components/QueuePanel';
-import { LyricsModal } from './components/LyricsModal';
 import { PitchHighway } from './components/PitchHighway';
 import { PerformanceHud } from './components/PerformanceHud';
-import { LyricsOverlay } from './components/LyricsOverlay';
 import { HypeLayer } from './components/HypeLayer';
 import { ResultsOverlay } from './components/ResultsOverlay';
 import type { RightRailTab } from './types';
@@ -167,8 +165,6 @@ export function App() {
           state.setAudioCheckOpen(false);
         } else if (state.recordingReviewOpen) {
           state.setRecordingReviewOpen(false);
-        } else if (state.lyricsModalOpen) {
-          state.setLyricsModalOpen(false);
         } else if (state.resultsOpen) {
           state.setResultsOpen(false);
         }
@@ -177,7 +173,6 @@ export function App() {
 
       const anyModalOpen =
         state.audioCheckOpen ||
-        state.lyricsModalOpen ||
         state.recordingReviewOpen ||
         state.resultsOpen;
 
@@ -282,9 +277,6 @@ export function App() {
             {/* Score / stars / judgement HUD */}
             <PerformanceHud />
 
-            {/* Synced lyrics */}
-            <LyricsOverlay />
-
             {/* Floating hype reactions */}
             <HypeLayer />
           </section>
@@ -352,7 +344,6 @@ export function App() {
 
       {/* Modals & overlays */}
       <AudioCheckModal />
-      <LyricsModal />
       <RecordingReviewModal />
       <ResultsOverlay />
     </div>
