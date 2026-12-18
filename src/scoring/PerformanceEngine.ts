@@ -108,6 +108,42 @@ export class PerformanceEngine {
   private rafId: number | null = null;
   private intervalId: number | null = null;
   private unsubscribe: (() => void) | null = null;
+  private visibilityListenerAttached = false;
+
+  private readonly handleVisibilityChange = (): void => {
+    if (!this.running || typeof document === 'undefined') return;
+    if (document.visibilityState === 'hidden') {
+      if (
+        this.rafId !== null &&
+        typeof window !== 'undefined' &&
+        typeof window.cancelAnimationFrame === 'function'
+      ) {
+        window.cancelAnimationFrame(this.rafId);
+      }
+      this.rafId = null;
+    } else if (
+      this.rafId === null &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
+      this.scheduleRaf();
+    }
+  };
+
+  private scheduleRaf(): void {
+    if (!this.running || typeof window === 'undefined') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const loop = () => {
+      if (!this.running) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        this.rafId = null;
+        return;
+      }
+      this.pollTelemetry();
+      this.rafId = window.requestAnimationFrame(loop);
+    };
+    this.rafId = window.requestAnimationFrame(loop);
+  }
 
   constructor(options: PerformanceEngineOptions = {}) {
     // The store resets `performance` to the zero state on playTrack / restart /
@@ -142,12 +178,11 @@ export class PerformanceEngine {
     if (typeof window === 'undefined') return;
 
     if (typeof window.requestAnimationFrame === 'function') {
-      const loop = () => {
-        if (!this.running) return;
-        this.pollTelemetry();
-        this.rafId = window.requestAnimationFrame(loop);
-      };
-      this.rafId = window.requestAnimationFrame(loop);
+      if (!this.visibilityListenerAttached && typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', this.handleVisibilityChange);
+        this.visibilityListenerAttached = true;
+      }
+      this.scheduleRaf();
     } else {
       this.intervalId = window.setInterval(() => this.pollTelemetry(), 33);
     }
@@ -168,6 +203,10 @@ export class PerformanceEngine {
       window.clearInterval(this.intervalId);
     }
     this.intervalId = null;
+    if (this.visibilityListenerAttached && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+      this.visibilityListenerAttached = false;
+    }
   }
 
   /** Fully detach the engine (loop + store subscription). */
@@ -367,15 +406,37 @@ export class PerformanceEngine {
 
     const accuracyPct =
       this.voicedFrames > 0 ? (this.onKeyFrames / this.voicedFrames) * 100 : 0;
+    const multiplier = multiplierForCombo(this.combo);
+    const stars = this.computeStars();
+    const stability = Math.round(Math.min(1, Math.max(0, this.stability)) * 1000) / 1000;
+    const roundedAccuracyPct = Math.round(accuracyPct * 10) / 10;
+
+    const prev = this.lastPushedStats;
+    if (
+      prev !== null &&
+      prev.score === this.score &&
+      prev.combo === this.combo &&
+      prev.maxCombo === this.maxCombo &&
+      prev.multiplier === multiplier &&
+      prev.stars === stars &&
+      prev.stability === stability &&
+      prev.accuracyPct === roundedAccuracyPct &&
+      prev.voicedFrames === this.voicedFrames &&
+      prev.onKeyFrames === this.onKeyFrames &&
+      prev.lastJudgment === this.lastJudgment &&
+      prev.judgmentSeq === this.judgmentSeq
+    ) {
+      return;
+    }
 
     const stats: PerformanceStats = {
       score: this.score,
       combo: this.combo,
       maxCombo: this.maxCombo,
-      multiplier: multiplierForCombo(this.combo),
-      stars: this.computeStars(),
-      stability: Math.round(Math.min(1, Math.max(0, this.stability)) * 1000) / 1000,
-      accuracyPct: Math.round(accuracyPct * 10) / 10,
+      multiplier,
+      stars,
+      stability,
+      accuracyPct: roundedAccuracyPct,
       voicedFrames: this.voicedFrames,
       onKeyFrames: this.onKeyFrames,
       lastJudgment: this.lastJudgment,

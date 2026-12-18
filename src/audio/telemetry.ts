@@ -37,6 +37,8 @@ const historyArray: PitchTelemetryFrame[] = Array.from(
   () => createEmptyFrame()
 );
 
+const emptyLatestFrame: PitchTelemetryFrame = createEmptyFrame();
+
 /**
  * Shared mutable telemetry singleton outside React state.
  * AudioWorklet & YouTube clock write here at 30-60Hz;
@@ -44,7 +46,7 @@ const historyArray: PitchTelemetryFrame[] = Array.from(
  * with zero React re-renders.
  */
 export const telemetryBuffer: TelemetryBuffer = {
-  latest: createEmptyFrame(),
+  latest: emptyLatestFrame,
   history: historyArray,
   writeIndex: 0,
   count: 0,
@@ -55,7 +57,6 @@ export const telemetryBuffer: TelemetryBuffer = {
   isPlaying: false,
 
   pushFrame(frame: PitchTelemetryFrame) {
-    this.latest = frame;
     const slot = this.history[this.writeIndex];
     slot.timestamp = frame.timestamp;
     slot.detectedHz = frame.detectedHz;
@@ -69,6 +70,9 @@ export const telemetryBuffer: TelemetryBuffer = {
     slot.gateOpen = frame.gateOpen;
     slot.pitchRatio = frame.pitchRatio;
 
+    // Point `latest` at the pre-allocated ring slot so callers can reuse
+    // scratch frame objects with zero per-frame allocations.
+    this.latest = slot;
     this.writeIndex = (this.writeIndex + 1) % HISTORY_SIZE;
     if (this.count < HISTORY_SIZE) this.count++;
     this.frameSeq++;
@@ -77,7 +81,18 @@ export const telemetryBuffer: TelemetryBuffer = {
   resetHistory() {
     this.writeIndex = 0;
     this.count = 0;
-    this.latest = createEmptyFrame();
+    emptyLatestFrame.timestamp = 0;
+    emptyLatestFrame.detectedHz = 0;
+    emptyLatestFrame.targetHz = 0;
+    emptyLatestFrame.detectedMidi = 0;
+    emptyLatestFrame.targetMidi = 0;
+    emptyLatestFrame.centsError = 0;
+    emptyLatestFrame.clarity = 0;
+    emptyLatestFrame.rms = 0;
+    emptyLatestFrame.voiced = false;
+    emptyLatestFrame.gateOpen = false;
+    emptyLatestFrame.pitchRatio = 1;
+    this.latest = emptyLatestFrame;
   },
 };
 

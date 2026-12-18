@@ -33,6 +33,15 @@
 const TWO_PI = Math.PI * 2;
 const QUANTUM = 128;
 
+// Precomputed 2048-point Hann window table (0.5 - 0.5 * cos(2*pi*phase)) for
+// lock-free per-sample dual-tap crossfading without calling Math.cos() per sample.
+const HANN_LUT_SIZE = 2048;
+const HANN_LUT_MASK = HANN_LUT_SIZE - 1;
+const HANN_LUT = new Float32Array(HANN_LUT_SIZE);
+for (let i = 0; i < HANN_LUT_SIZE; i++) {
+  HANN_LUT[i] = 0.5 - 0.5 * Math.cos((TWO_PI * i) / HANN_LUT_SIZE);
+}
+
 // ---- Analysis / detection constants ----------------------------------------
 const MAX_KEY_MAXIMA = 64;
 const DEFAULT_SCALE_INTERVALS = [0, 2, 4, 5, 7, 9, 11]; // C major
@@ -94,19 +103,17 @@ function nextPow2(n) {
  * Keeps high-frequency vocal detail and avoids linear-interpolation dullness.
  */
 function cubicRead(ring, ringSize, mask, writeIdx, delay) {
-  let p = writeIdx - delay;
-  if (p < 0) p += ringSize;
+  const p = writeIdx + ringSize - delay;
   const i1 = p | 0;
   const f = p - i1;
   const y0 = ring[(i1 - 1) & mask];
   const y1 = ring[i1 & mask];
   const y2 = ring[(i1 + 1) & mask];
   const y3 = ring[(i1 + 2) & mask];
-  const c0 = y1;
   const c1 = 0.5 * (y2 - y0);
   const c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3;
   const c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
-  return ((c3 * f + c2) * f + c1) * f + c0;
+  return ((c3 * f + c2) * f + c1) * f + y1;
 }
 
 class AutotuneProcessor extends AudioWorkletProcessor {
@@ -141,6 +148,9 @@ class AutotuneProcessor extends AudioWorkletProcessor {
 
     // Hop cadence ~10 ms independent of sample rate.
     this.hopQuanta = Math.max(1, Math.round((sr * 0.010) / QUANTUM));
+    this.hopSec = (this.hopQuanta * QUANTUM) / sr;
+    this.centerAlpha = 1 - Math.exp(-this.hopSec / 0.18);
+    this.periodAlpha = 1 - Math.exp(-this.hopSec / 0.030);
     // Telemetry cadence ~15 ms independent of sample rate.
     this.telemetryQuanta = Math.max(1, Math.round((sr * 0.015) / QUANTUM));
 
@@ -462,18 +472,23 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     for (let tau = tauStart; tau <= tauEnd; tau++) {
       const n = W - tau;
       let ac = 0;
-      const limit = n - 3;
-      let j = 0;
-      for (; j < limit; j += 4) {
-        const jt = j + tau;
+      let a = offset;
+      let b = offset + tau;
+      const aEnd8 = offset + n - 7;
+      for (; a < aEnd8; a += 8, b += 8) {
         ac +=
-          buf[offset + j] * buf[offset + jt] +
-          buf[offset + j + 1] * buf[offset + jt + 1] +
-          buf[offset + j + 2] * buf[offset + jt + 2] +
-          buf[offset + j + 3] * buf[offset + jt + 3];
+          buf[a] * buf[b] +
+          buf[a + 1] * buf[b + 1] +
+          buf[a + 2] * buf[b + 2] +
+          buf[a + 3] * buf[b + 3] +
+          buf[a + 4] * buf[b + 4] +
+          buf[a + 5] * buf[b + 5] +
+          buf[a + 6] * buf[b + 6] +
+          buf[a + 7] * buf[b + 7];
       }
-      for (; j < n; j++) {
-        ac += buf[offset + j] * buf[offset + j + tau];
+      const aEnd = offset + n;
+      for (; a < aEnd; a++, b++) {
+        ac += buf[a] * buf[b];
       }
       const m = prefix[n] + (total - prefix[tau]);
       nsdf[tau] = m > 1e-12 ? (2 * ac) / m : 0;
@@ -583,18 +598,23 @@ class AutotuneProcessor extends AudioWorkletProcessor {
   _nsdfAt(buf, offset, W, tau, prefix, total) {
     const n = W - tau;
     let ac = 0;
-    const limit = n - 3;
-    let j = 0;
-    for (; j < limit; j += 4) {
-      const jt = j + tau;
+    let a = offset;
+    let b = offset + tau;
+    const aEnd8 = offset + n - 7;
+    for (; a < aEnd8; a += 8, b += 8) {
       ac +=
-        buf[offset + j] * buf[offset + jt] +
-        buf[offset + j + 1] * buf[offset + jt + 1] +
-        buf[offset + j + 2] * buf[offset + jt + 2] +
-        buf[offset + j + 3] * buf[offset + jt + 3];
+        buf[a] * buf[b] +
+        buf[a + 1] * buf[b + 1] +
+        buf[a + 2] * buf[b + 2] +
+        buf[a + 3] * buf[b + 3] +
+        buf[a + 4] * buf[b + 4] +
+        buf[a + 5] * buf[b + 5] +
+        buf[a + 6] * buf[b + 6] +
+        buf[a + 7] * buf[b + 7];
     }
-    for (; j < n; j++) {
-      ac += buf[offset + j] * buf[offset + j + tau];
+    const aEnd = offset + n;
+    for (; a < aEnd; a++, b++) {
+      ac += buf[a] * buf[b];
     }
     const m = prefix[n] + (total - prefix[tau]);
     return m > 1e-12 ? (2 * ac) / m : 0;
@@ -678,6 +698,20 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     if (decim <= 1) {
       for (let i = 0; i < length; i++) dst[i] = src[srcOffset + i];
       return length;
+    }
+    if (decim === 2) {
+      const outLen = length >> 1;
+      for (let j = 0, b = srcOffset; j < outLen; j++, b += 2) {
+        dst[j] = (src[b] + src[b + 1]) * 0.5;
+      }
+      return outLen;
+    }
+    if (decim === 4) {
+      const outLen = length >> 2;
+      for (let j = 0, b = srcOffset; j < outLen; j++, b += 4) {
+        dst[j] = (src[b] + src[b + 1] + src[b + 2] + src[b + 3]) * 0.25;
+      }
+      return outLen;
     }
     const outLen = Math.floor(length / decim);
     const inv = 1 / decim;
@@ -1131,7 +1165,7 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     const prevRing1 = ring[1];
     const prevRing2 = ring[2];
     const prevTrackWrite = this.trackWrite;
-    const hopSec = (this.hopQuanta * QUANTUM) / sr;
+    const hopSec = this.hopSec;
 
     // On a noisy/breathy held note, a very low-clarity pitch estimate that jumps
     // wildly away from the established pitch is unreliable: do not feed it into
@@ -1199,13 +1233,11 @@ class AutotuneProcessor extends AudioWorkletProcessor {
         this.centerValid = true;
         this.smoothPeriod = sr / freq;
       } else {
-        const centerAlpha = 1 - Math.exp(-hopSec / 0.18);
-        this.centerMidi += (midi - this.centerMidi) * centerAlpha;
+        this.centerMidi += (midi - this.centerMidi) * this.centerAlpha;
         // Tighter period tracking (~30 ms) keeps the shifter window phase-locked
         // through fast glides, melismas and vibrato.
-        const periodAlpha = 1 - Math.exp(-hopSec / 0.030);
         const instPeriod = sr / freq;
-        this.smoothPeriod += (instPeriod - this.smoothPeriod) * periodAlpha;
+        this.smoothPeriod += (instPeriod - this.smoothPeriod) * this.periodAlpha;
       }
       this.lastTargetMidi = this.targetMidi;
       this._updateDesiredWindow();
@@ -1445,9 +1477,12 @@ class AutotuneProcessor extends AudioWorkletProcessor {
     let swapActive = this.swapActive;
     let swapPos = this.swapPos;
     let swapWindow = this.swapWindow;
+    let invSwapWindow = swapActive ? 1 / swapWindow : 0;
     let swapBase = this.swapBase;
     let swapPhase = this.swapPhase;
     const swapStep = this.swapStep;
+    const monoOut = outChannelCount === 1 ? outputChannels[0] : null;
+    const monoOutLen = monoOut ? monoOut.length : 0;
 
     for (let i = 0; i < n; i++) {
       const rawX = i < inLen ? inChunk[i] : 0;
@@ -1485,40 +1520,54 @@ class AutotuneProcessor extends AudioWorkletProcessor {
       if (wet < 0.00002) wet = 0;
       else if (wet > 0.99998) wet = 1;
 
-      // Dual pitch-synchronous taps separated by half the window (an integer
-      // number of pitch periods), crossfaded with a Hann (sin^2/cos^2) window.
-      const phi2 = phase < 0.5 ? phase + 0.5 : phase - 0.5;
-      const c = Math.cos(TWO_PI * phase);
-      const g1 = 0.5 - 0.5 * c;
-      const g2 = 0.5 + 0.5 * c;
-      const d1 = baseDelay + phase * windowSize;
-      const d2 = baseDelay + phi2 * windowSize;
-      const s1 = cubicRead(ring, ringSize, ringMask, writeIdx, d1);
-      const s2 = cubicRead(ring, ringSize, ringMask, writeIdx, d2);
-      let shifted = s1 * g1 + s2 * g2;
+      let out;
+      if (wet > 0) {
+        // Dual pitch-synchronous taps separated by half the window (an integer
+        // number of pitch periods), crossfaded with a Hann (sin^2/cos^2) window.
+        const phi2 = phase < 0.5 ? phase + 0.5 : phase - 0.5;
+        const idxF = phase * HANN_LUT_SIZE;
+        const idx0 = idxF | 0;
+        const h0 = HANN_LUT[idx0 & HANN_LUT_MASK];
+        const g1 = h0 + (HANN_LUT[(idx0 + 1) & HANN_LUT_MASK] - h0) * (idxF - idx0);
+        const g2 = 1 - g1;
+        const d1 = baseDelay + phase * windowSize;
+        const d2 = baseDelay + phi2 * windowSize;
+        const s1 = cubicRead(ring, ringSize, ringMask, writeIdx, d1);
+        const s2 = cubicRead(ring, ringSize, ringMask, writeIdx, d2);
+        let shifted = s1 * g1 + s2 * g2;
 
-      if (swapActive) {
-        const sphi2 = swapPhase < 0.5 ? swapPhase + 0.5 : swapPhase - 0.5;
-        const sc = Math.cos(TWO_PI * swapPhase);
-        const sg1 = 0.5 - 0.5 * sc;
-        const sg2 = 0.5 + 0.5 * sc;
-        const sd1 = swapBase + swapPhase * swapWindow;
-        const sd2 = swapBase + sphi2 * swapWindow;
-        const n1 = cubicRead(ring, ringSize, ringMask, writeIdx, sd1);
-        const n2 = cubicRead(ring, ringSize, ringMask, writeIdx, sd2);
-        const yNew = n1 * sg1 + n2 * sg2;
-        let mix = swapPos;
-        if (mix < 0) mix = 0;
-        else if (mix > 1) mix = 1;
-        const mixS = mix * mix * (3 - 2 * mix);
-        shifted = shifted * (1 - mixS) + yNew * mixS;
+        if (swapActive) {
+          const sphi2 = swapPhase < 0.5 ? swapPhase + 0.5 : swapPhase - 0.5;
+          const sidxF = swapPhase * HANN_LUT_SIZE;
+          const sidx0 = sidxF | 0;
+          const sh0 = HANN_LUT[sidx0 & HANN_LUT_MASK];
+          const sg1 = sh0 + (HANN_LUT[(sidx0 + 1) & HANN_LUT_MASK] - sh0) * (sidxF - sidx0);
+          const sg2 = 1 - sg1;
+          const sd1 = swapBase + swapPhase * swapWindow;
+          const sd2 = swapBase + sphi2 * swapWindow;
+          const n1 = cubicRead(ring, ringSize, ringMask, writeIdx, sd1);
+          const n2 = cubicRead(ring, ringSize, ringMask, writeIdx, sd2);
+          const yNew = n1 * sg1 + n2 * sg2;
+          let mix = swapPos;
+          if (mix < 0) mix = 0;
+          else if (mix > 1) mix = 1;
+          const mixS = mix * mix * (3 - 2 * mix);
+          shifted = shifted * (1 - mixS) + yNew * mixS;
+        }
+
+        out = (x + (shifted - x) * wet) * gateEnv;
+      } else {
+        out = x * gateEnv;
       }
 
-      let out = (x + (shifted - x) * wet) * gateEnv;
       if (out !== out || out === Infinity || out === -Infinity) out = 0;
-      for (let ch = 0; ch < outChannelCount; ch++) {
-        const oc = outputChannels[ch];
-        if (oc && i < oc.length) oc[i] = out;
+      if (monoOut) {
+        if (i < monoOutLen) monoOut[i] = out;
+      } else {
+        for (let ch = 0; ch < outChannelCount; ch++) {
+          const oc = outputChannels[ch];
+          if (oc && i < oc.length) oc[i] = out;
+        }
       }
 
       // Advance the read pointers (delay changes at 1 - ratio samples/sample).
@@ -1527,14 +1576,14 @@ class AutotuneProcessor extends AudioWorkletProcessor {
       if (phase >= 1 || phase < 0) phase -= Math.floor(phase);
 
       if (swapActive) {
-        swapPhase += oneMinusRatio / swapWindow; // same ratio, new window width
+        swapPhase += oneMinusRatio * invSwapWindow; // same ratio, new window width
         if (swapPhase >= 1 || swapPhase < 0) swapPhase -= Math.floor(swapPhase);
         swapPos += swapStep;
         if (swapPos >= 1) {
           windowSize = swapWindow;
           baseDelay = swapBase;
           phase = swapPhase;
-          invWindow = 1 / windowSize;
+          invWindow = invSwapWindow;
           swapActive = false;
         }
       }

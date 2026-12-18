@@ -220,6 +220,7 @@ export class AudioEngine {
   private analyserWatchdogId: number | null = null;
   private lastAnalyserTickMs = 0;
   private deviceListenerAttached = false;
+  private readonly telemetryScratch: PitchTelemetryFrame = createSilentFrame();
 
   private readonly handleDeviceChange = (): void => {
     void this.refreshDevices();
@@ -585,6 +586,9 @@ export class AudioEngine {
   setMuted(muted: boolean): void {
     this.muted = Boolean(muted);
     this.applyInputGain();
+    if (this.muted) {
+      telemetryBuffer.spectrum.fill(0);
+    }
     if (useAppStore.getState().micMuted !== this.muted) {
       useAppStore.getState().setMicMuted(this.muted);
     }
@@ -990,19 +994,18 @@ export class AudioEngine {
 
   private handleTelemetry(msg: AutotuneTelemetryMessage | null | undefined): void {
     if (!msg || typeof msg.detectedHz !== 'number') return;
-    const frame: PitchTelemetryFrame = {
-      timestamp: typeof performance !== 'undefined' ? performance.now() / 1000 : 0,
-      detectedHz: finiteOr(msg.detectedHz, 0),
-      targetHz: finiteOr(msg.targetHz, 0),
-      detectedMidi: finiteOr(msg.detectedMidi, 0),
-      targetMidi: finiteOr(msg.targetMidi, 0),
-      centsError: finiteOr(msg.centsError, 0),
-      clarity: finiteOr(msg.clarity, 0),
-      rms: finiteOr(msg.rms, 0),
-      voiced: Boolean(msg.voiced),
-      gateOpen: Boolean(msg.gateOpen),
-      pitchRatio: finiteOr(msg.pitchRatio, 1),
-    };
+    const frame = this.telemetryScratch;
+    frame.timestamp = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
+    frame.detectedHz = finiteOr(msg.detectedHz, 0);
+    frame.targetHz = finiteOr(msg.targetHz, 0);
+    frame.detectedMidi = finiteOr(msg.detectedMidi, 0);
+    frame.targetMidi = finiteOr(msg.targetMidi, 0);
+    frame.centsError = finiteOr(msg.centsError, 0);
+    frame.clarity = finiteOr(msg.clarity, 0);
+    frame.rms = finiteOr(msg.rms, 0);
+    frame.voiced = Boolean(msg.voiced);
+    frame.gateOpen = Boolean(msg.gateOpen);
+    frame.pitchRatio = finiteOr(msg.pitchRatio, 1);
     telemetryBuffer.pushFrame(frame);
   }
 
@@ -1010,6 +1013,8 @@ export class AudioEngine {
     const analyser = this.analyser;
     if (!analyser || !this.ctx) return;
     this.lastAnalyserTickMs = nowMs();
+    if (this.muted) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     try {
       analyser.getByteFrequencyData(telemetryBuffer.spectrum as Uint8Array<ArrayBuffer>);
     } catch {
