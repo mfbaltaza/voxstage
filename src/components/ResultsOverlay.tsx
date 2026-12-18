@@ -4,7 +4,6 @@ import {
   Flame,
   RotateCcw,
   SkipForward,
-  Sparkles,
   Star,
   Target,
   Trophy,
@@ -17,32 +16,28 @@ export interface ResultsOverlayProps {
 }
 
 const STAR_SLOTS = [0, 1, 2, 3, 4] as const;
-const STAR_GRADIENT_ID = 'vox-result-star-grad';
 
 const RESULT_KEYFRAMES = `
 @keyframes vox-results-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
-.vox-results-backdrop { animation: vox-results-backdrop-in 0.22s ease-out both; }
+.vox-results-backdrop { animation: vox-results-backdrop-in 0.2s ease-out both; }
 @keyframes vox-results-card-in {
-  0% { opacity: 0; transform: translateY(18px) scale(0.95); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-.vox-results-card { animation: vox-results-card-in 0.38s cubic-bezier(0.22, 1, 0.36, 1) both; }
-@keyframes vox-result-star-pop {
-  0% { opacity: 0; transform: scale(0.3) rotate(-24deg); }
-  60% { opacity: 1; transform: scale(1.22) rotate(6deg); }
-  100% { opacity: 1; transform: scale(1) rotate(0deg); }
-}
-.vox-result-star { animation: vox-result-star-pop 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
-@keyframes vox-result-rise {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(12px); }
   to { opacity: 1; transform: translateY(0); }
 }
-.vox-result-fade { animation: vox-result-rise 0.45s ease-out both; }
-@keyframes vox-result-float {
-  0%, 100% { transform: translateY(0) rotate(-6deg); opacity: 0.85; }
-  50% { transform: translateY(-7px) rotate(6deg); opacity: 1; }
+.vox-results-card { animation: vox-results-card-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes vox-result-star-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-.vox-result-sparkle { animation: vox-result-float 2.4s ease-in-out infinite; }
+.vox-result-star { animation: vox-result-star-in 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@keyframes vox-result-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.vox-result-fade { animation: vox-result-rise 0.4s ease-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .vox-results-backdrop, .vox-results-card, .vox-result-star, .vox-result-fade { animation: none; }
+}
 `;
 
 function clamp01(v: number): number {
@@ -85,12 +80,12 @@ function ResultStar({ fraction, index }: { fraction: number; index: number }) {
   return (
     <span
       className="vox-result-star relative inline-block"
-      style={{ animationDelay: `${180 + index * 140}ms` }}
+      style={{ animationDelay: `${120 + index * 90}ms` }}
     >
       <Star
-        className="h-9 w-9 text-white/15 sm:h-11 sm:w-11"
-        fill="rgba(255,255,255,0.05)"
-        strokeWidth={1.5}
+        className="h-5 w-5 text-hairline-strong"
+        fill="currentColor"
+        strokeWidth={0}
         aria-hidden="true"
       />
       {pct > 0 && (
@@ -99,10 +94,9 @@ function ResultStar({ fraction, index }: { fraction: number; index: number }) {
           style={{ width: `${pct}%` }}
         >
           <Star
-            className="h-9 w-9 sm:h-11 sm:w-11"
-            style={{ filter: 'drop-shadow(0 0 10px rgba(251,191,36,0.85))' }}
-            fill={`url(#${STAR_GRADIENT_ID})`}
-            stroke="none"
+            className="h-5 w-5 text-amber-stage"
+            fill="currentColor"
+            strokeWidth={0}
             aria-hidden="true"
           />
         </span>
@@ -165,25 +159,20 @@ export function ResultsOverlay({ className = '' }: ResultsOverlayProps) {
       : 'Vocals Recording'
     : '';
 
+  const rowCls = 'flex items-baseline justify-between gap-4 py-2';
+  const labelCls = 'flex items-center gap-2 text-xs font-medium text-ink-muted';
+  const valueCls = 'font-mono text-lg font-semibold tabular-nums text-ink';
+  const ghostBtn =
+    'inline-flex w-full items-center justify-center gap-2 rounded-md border border-hairline-strong bg-console-raised px-4 py-2.5 text-[13px] font-medium text-ink transition hover:bg-console-hover active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-stage';
+
   return (
     <div
-      className={`vox-results-backdrop fixed inset-0 z-[90] overflow-y-auto bg-[#04050d]/82 backdrop-blur-md ${className}`}
+      className={`vox-results-backdrop fixed inset-0 z-[90] overflow-y-auto bg-booth/85 backdrop-blur-sm ${className}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="results-title"
     >
       <style>{RESULT_KEYFRAMES}</style>
-
-      {/* Shared gradient defs for the filled portion of each star */}
-      <svg width="0" height="0" className="absolute" aria-hidden="true" focusable="false">
-        <defs>
-          <linearGradient id={STAR_GRADIENT_ID} x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#fef3c7" />
-            <stop offset="40%" stopColor="#fbbf24" />
-            <stop offset="100%" stopColor="#c084fc" />
-          </linearGradient>
-        </defs>
-      </svg>
 
       <div
         className="flex min-h-full items-center justify-center p-3 sm:p-6"
@@ -191,84 +180,58 @@ export function ResultsOverlay({ className = '' }: ResultsOverlayProps) {
           if (e.target === e.currentTarget) setResultsOpen(false);
         }}
       >
-        <div className="vox-results-card relative w-full max-w-xl overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-b from-[#171331] via-[#0d0c20] to-[#080812] shadow-[0_36px_140px_rgba(0,0,0,0.9),0_0_90px_rgba(145,70,255,0.28)]">
-          {/* Decorative aurora + sparkles */}
-          <div
-            className="pointer-events-none absolute inset-x-0 -top-24 h-64 bg-[radial-gradient(ellipse_at_top,rgba(217,70,239,0.4),rgba(145,70,255,0.18)_45%,transparent_75%)]"
-            aria-hidden="true"
-          />
-          <div
-            className="pointer-events-none absolute -left-20 bottom-0 h-52 w-52 rounded-full bg-cyan-400/10 blur-3xl"
-            aria-hidden="true"
-          />
-          <div
-            className="pointer-events-none absolute -right-16 top-24 h-48 w-48 rounded-full bg-fuchsia-500/10 blur-3xl"
-            aria-hidden="true"
-          />
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-fuchsia-400/80 to-transparent"
-            aria-hidden="true"
-          />
-          <Sparkles
-            className="vox-result-sparkle pointer-events-none absolute left-8 top-7 h-4 w-4 text-amber-200/70 sm:left-12"
-            aria-hidden="true"
-          />
-          <Sparkles
-            className="vox-result-sparkle pointer-events-none absolute right-14 top-24 h-3.5 w-3.5 text-cyan-200/60"
-            style={{ animationDelay: '0.9s' }}
-            aria-hidden="true"
-          />
-          <Sparkles
-            className="vox-result-sparkle pointer-events-none absolute bottom-28 left-6 h-3 w-3 text-fuchsia-300/60"
-            style={{ animationDelay: '1.6s' }}
-            aria-hidden="true"
-          />
-
-          <div className="relative px-5 pb-6 pt-6 sm:px-8 sm:pb-8 sm:pt-7">
-            {/* Close (X) */}
+        <div className="vox-results-card relative w-full max-w-lg overflow-hidden rounded-lg border border-hairline-strong bg-console shadow-[0_32px_100px_rgba(0,0,0,0.8)]">
+          <div className="flex items-center justify-between border-b border-hairline px-5 py-3">
+            <div className="flex items-center gap-2.5">
+              <span className="h-2 w-2 rounded-full bg-amber-stage" aria-hidden="true" />
+              <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+                Take complete
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setResultsOpen(false)}
               aria-label="Close results"
-              className="absolute right-4 top-4 z-10 rounded-xl border border-white/10 bg-white/[0.04] p-2 text-slate-400 transition hover:border-white/20 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+              className="rounded-md p-1.5 text-ink-muted transition hover:bg-console-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-stage"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
+          </div>
 
-            <div className="flex flex-col items-center text-center">
-              <div className="inline-flex items-center gap-1.5 rounded-full border border-fuchsia-400/30 bg-fuchsia-500/10 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.22em] text-fuchsia-200">
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                Performance Complete
+          <div className="px-5 pb-5 pt-4 sm:px-7 sm:pb-6">
+            {/* Song identity */}
+            <div className="flex items-center gap-3.5">
+              {thumbnailUrl && (
+                <img
+                  src={thumbnailUrl}
+                  alt=""
+                  className="h-12 w-12 shrink-0 rounded-md border border-hairline-strong object-cover"
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                />
+              )}
+              <div className="min-w-0">
+                <h2
+                  id="results-title"
+                  className="line-clamp-2 font-display text-lg font-semibold leading-tight text-ink"
+                >
+                  {title}
+                </h2>
+                <p className="mt-0.5 truncate text-sm text-ink-muted">{artist}</p>
               </div>
+            </div>
 
-              {/* Song identity */}
-              <div className="mt-4 flex w-full items-center justify-center gap-3.5 pr-8 sm:pr-0">
-                {thumbnailUrl && (
-                  <img
-                    src={thumbnailUrl}
-                    alt=""
-                    className="h-14 w-14 shrink-0 rounded-xl border border-white/15 object-cover shadow-[0_8px_24px_rgba(0,0,0,0.5)] sm:h-16 sm:w-16"
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                  />
-                )}
-                <div className="min-w-0 text-left">
-                  <h2
-                    id="results-title"
-                    className="line-clamp-2 bg-gradient-to-r from-white via-violet-100 to-cyan-100 bg-clip-text text-xl font-black leading-tight tracking-tight text-transparent sm:text-2xl"
-                  >
-                    {title}
-                  </h2>
-                  <p className="mt-1 truncate text-xs font-semibold text-slate-300/80 sm:text-sm">
-                    {artist}
-                  </p>
-                </div>
-              </div>
-
-              {/* Animated 5-star display */}
-              <div className="mt-5 flex flex-col items-center">
+            {/* Verdict */}
+            <div className="mt-5">
+              <p
+                className="vox-result-fade font-display text-5xl font-bold leading-none tracking-tight text-ink sm:text-6xl"
+                style={{ animationDelay: '0.1s' }}
+              >
+                {rank.label}
+              </p>
+              <div className="mt-3 flex items-center gap-3">
                 <div
-                  className="flex items-end gap-1.5 sm:gap-2"
+                  className="flex items-center gap-1"
                   role="img"
                   aria-label={`${stars.toFixed(1)} out of 5 stars — ${rank.label}`}
                 >
@@ -276,138 +239,113 @@ export function ResultsOverlay({ className = '' }: ResultsOverlayProps) {
                     <ResultStar key={i} index={i} fraction={stars - i} />
                   ))}
                 </div>
-                <div
-                  className="vox-result-fade mt-3 flex items-center gap-2.5"
-                  style={{ animationDelay: '0.85s' }}
-                >
-                  <span className="rounded-full border border-amber-300/40 bg-amber-400/15 px-3 py-1 text-[10.5px] font-black uppercase tracking-[0.18em] text-amber-200 shadow-[0_0_20px_rgba(251,191,36,0.2)]">
-                    {rank.label}
-                  </span>
-                  <span className="font-mono text-xs font-bold tabular-nums text-amber-100/85">
-                    {stars.toFixed(1)} / 5.0
-                  </span>
-                </div>
-                <p
-                  className="vox-result-fade mt-2 max-w-sm text-xs leading-relaxed text-slate-300/70 sm:text-[13px]"
-                  style={{ animationDelay: '0.95s' }}
-                >
-                  {rank.blurb}
-                </p>
+                <span className="font-mono text-xs tabular-nums text-ink-muted">
+                  {stars.toFixed(1)} / 5.0
+                </span>
               </div>
+              <p className="mt-2 max-w-sm text-sm leading-relaxed text-ink-muted">{rank.blurb}</p>
+            </div>
 
-              {/* Stats */}
-              <div
-                className="vox-result-fade mt-5 grid w-full grid-cols-2 gap-2.5 sm:gap-3"
-                style={{ animationDelay: '1.05s' }}
-              >
-                <div className="relative col-span-2 overflow-hidden rounded-2xl border border-violet-400/25 bg-gradient-to-br from-violet-500/20 via-fuchsia-500/10 to-transparent px-4 py-3.5 text-left sm:py-4">
-                  <div className="flex items-center gap-2 text-[9.5px] font-bold uppercase tracking-[0.22em] text-violet-200/80">
-                    <Trophy className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                    Final Score
-                  </div>
-                  <div className="mt-1 flex items-baseline justify-between gap-3">
-                    <span className="bg-gradient-to-r from-amber-200 via-yellow-100 to-fuchsia-200 bg-clip-text font-mono text-4xl font-black leading-none tabular-nums tracking-tight text-transparent [filter:drop-shadow(0_0_22px_rgba(251,191,36,0.35))] sm:text-[42px]">
-                      {score.toLocaleString('en-US')}
-                    </span>
-                    <span className="font-mono text-[11px] font-bold text-violet-200/70">PTS</span>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-left">
-                  <div className="flex items-center gap-1.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-orange-200/75">
-                    <Flame className="h-3.5 w-3.5 text-orange-400" aria-hidden="true" />
-                    Max Combo
-                  </div>
-                  <div className="mt-1.5 font-mono text-2xl font-black leading-none tabular-nums text-white sm:text-[28px]">
-                    {maxCombo}
-                    <span className="text-base font-extrabold text-orange-300">x</span>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-left">
-                  <div className="flex items-center gap-1.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-cyan-200/75">
-                    <Target className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
-                    Pitch Accuracy
-                  </div>
-                  <div className="mt-1.5 font-mono text-2xl font-black leading-none tabular-nums text-white sm:text-[28px]">
-                    {Math.round(accuracy)}
-                    <span className="text-base font-extrabold text-cyan-300">%</span>
-                  </div>
-                </div>
+            {/* Readout */}
+            <dl
+              className="vox-result-fade mt-4 divide-y divide-hairline border-y border-hairline"
+              style={{ animationDelay: '0.45s' }}
+            >
+              <div className={rowCls}>
+                <dt className={labelCls}>
+                  <Trophy className="h-3.5 w-3.5 text-amber-stage" aria-hidden="true" />
+                  Final score
+                </dt>
+                <dd className="font-mono text-3xl font-semibold tabular-nums text-amber-stage">
+                  {score.toLocaleString('en-US')}
+                  <span className="ml-1.5 text-xs font-medium text-ink-faint">PTS</span>
+                </dd>
               </div>
+              <div className={rowCls}>
+                <dt className={labelCls}>
+                  <Flame className="h-3.5 w-3.5 text-ink-faint" aria-hidden="true" />
+                  Max combo
+                </dt>
+                <dd className={valueCls}>
+                  {maxCombo}
+                  <span className="ml-0.5 text-sm text-ink-muted">x</span>
+                </dd>
+              </div>
+              <div className={rowCls}>
+                <dt className={labelCls}>
+                  <Target className="h-3.5 w-3.5 text-ink-faint" aria-hidden="true" />
+                  Pitch accuracy
+                </dt>
+                <dd className={valueCls}>
+                  {Math.round(accuracy)}
+                  <span className="ml-0.5 text-sm text-ink-muted">%</span>
+                </dd>
+              </div>
+            </dl>
 
-              {/* Saved recording quick download */}
-              {lastRecording && (
-                <a
-                  href={lastRecording.blobUrl}
-                  download={downloadName}
-                  className="vox-result-fade mt-4 flex w-full items-center justify-between gap-3 rounded-2xl border border-cyan-400/25 bg-cyan-400/[0.07] px-4 py-3 text-left transition hover:border-cyan-300/60 hover:bg-cyan-400/[0.13] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
-                  style={{ animationDelay: '1.15s' }}
-                >
-                  <span className="flex min-w-0 items-center gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400/30 to-violet-500/30 text-cyan-100">
-                      <Download className="h-4 w-4" aria-hidden="true" />
-                    </span>
-                    <span className="flex min-w-0 flex-col">
-                      <span className="text-xs font-bold text-white sm:text-[13px]">
-                        Download {recordingLabel}
-                      </span>
-                      <span className="truncate font-mono text-[10px] text-slate-400">
-                        {downloadName}
-                      </span>
-                    </span>
-                  </span>
-                  <span className="shrink-0 rounded-full bg-cyan-400/15 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-cyan-100">
-                    .{lastRecording.fileExt}
-                  </span>
-                </a>
-              )}
-
-              {/* Actions */}
-              <div
-                className="vox-result-fade mt-5 flex w-full flex-col gap-2.5"
-                style={{ animationDelay: '1.25s' }}
+            {/* Saved recording quick download */}
+            {lastRecording && (
+              <a
+                href={lastRecording.blobUrl}
+                download={downloadName}
+                className="vox-result-fade mt-3 flex w-full items-center justify-between gap-3 rounded-md border border-hairline-strong bg-console-raised px-3.5 py-2.5 text-left transition hover:bg-console-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-stage"
+                style={{ animationDelay: '0.55s' }}
               >
-                <div className="flex flex-col gap-2.5 sm:flex-row">
+                <span className="flex min-w-0 items-center gap-3">
+                  <Download className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                  <span className="flex min-w-0 flex-col">
+                    <span className="text-[13px] font-medium text-ink">
+                      Download {recordingLabel}
+                    </span>
+                    <span className="truncate font-mono text-[11px] text-ink-faint">
+                      {downloadName}
+                    </span>
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-[11px] uppercase text-ink-muted">
+                  .{lastRecording.fileExt}
+                </span>
+              </a>
+            )}
+
+            {/* Actions */}
+            <div
+              className="vox-result-fade mt-4 flex w-full flex-col gap-2.5"
+              style={{ animationDelay: '0.65s' }}
+            >
+              <button
+                type="button"
+                onClick={requestRestart}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-amber-stage px-4 py-2.5 text-sm font-semibold text-booth transition hover:brightness-110 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-console"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                Replay Song
+              </button>
+
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                {nextTrack && (
                   <button
                     type="button"
-                    onClick={requestRestart}
-                    className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-500 via-violet-500 to-indigo-500 px-4 py-3 text-[13px] font-black text-white shadow-[0_12px_34px_rgba(168,85,247,0.45)] ring-1 ring-white/20 transition hover:brightness-110 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+                    onClick={playNextInQueue}
+                    title={`Play next: ${nextTrack.title}`}
+                    className={ghostBtn}
                   >
-                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                    Replay Song
+                    <SkipForward className="h-4 w-4" aria-hidden="true" />
+                    Play Next in Queue
                   </button>
-
-                  {nextTrack && (
-                    <button
-                      type="button"
-                      onClick={playNextInQueue}
-                      title={`Play next: ${nextTrack.title}`}
-                      className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-cyan-400/35 bg-cyan-400/10 px-4 py-3 text-[13px] font-black text-cyan-50 shadow-[0_8px_26px_rgba(34,211,238,0.14)] transition hover:border-cyan-300/70 hover:bg-cyan-400/20 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
-                    >
-                      <SkipForward className="h-4 w-4" aria-hidden="true" />
-                      Play Next in Queue
-                    </button>
-                  )}
-                </div>
-
-                {nextTrack && (
-                  <p className="truncate text-center text-[11px] text-slate-400">
-                    Up next:{' '}
-                    <span className="font-semibold text-slate-200">{nextTrack.title}</span>
-                    {nextTrack.artist ? ` · ${nextTrack.artist}` : ''}
-                  </p>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => setResultsOpen(false)}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs font-bold text-slate-200 transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
-                >
+                <button type="button" onClick={() => setResultsOpen(false)} className={ghostBtn}>
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                   Close
                 </button>
               </div>
+
+              {nextTrack && (
+                <p className="truncate text-center text-xs text-ink-faint">
+                  Up next: <span className="text-ink-muted">{nextTrack.title}</span>
+                  {nextTrack.artist ? ` · ${nextTrack.artist}` : ''}
+                </p>
+              )}
             </div>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { Download, Mic2, Music2, Sparkles, X } from 'lucide-react';
+import { Download, Mic2, Music2, X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
 function slugify(input: string): string {
@@ -42,7 +42,7 @@ export function RecordingReviewModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-3 backdrop-blur-md sm:p-6"
+      className="fixed inset-0 z-[95] flex items-center justify-center bg-booth/85 p-3 backdrop-blur-sm sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="recording-review-title"
@@ -50,104 +50,50 @@ export function RecordingReviewModal() {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-b from-[#14132d] to-[#0a0b18] shadow-[0_30px_120px_rgba(0,0,0,0.85),0_0_0_1px_rgba(244,114,182,0.12)]">
-        {/* Decorative header glow */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-fuchsia-500/20 via-violet-500/10 to-transparent" />
-
-        <div className="relative px-6 pb-6 pt-5">
-          {/* Header */}
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-fuchsia-500 to-violet-500 text-white shadow-[0_0_28px_rgba(217,70,239,0.45)]">
-                <Sparkles className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-fuchsia-300/80">
-                  Take Saved
-                </p>
-                <h2
-                  id="recording-review-title"
-                  className="text-lg font-black tracking-tight text-white"
-                >
-                  Recording Review
-                </h2>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={close}
-              className="rounded-xl border border-white/10 bg-white/[0.04] p-2 text-slate-400 transition hover:border-white/20 hover:bg-white/10 hover:text-white"
-              aria-label="Close recording review"
+      <div className="w-full max-w-lg overflow-hidden rounded-lg border border-hairline-strong bg-console shadow-[0_32px_100px_rgba(0,0,0,0.8)]">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-hairline px-5 py-3">
+          <div className="flex items-center gap-2.5">
+            <span className="h-2 w-2 rounded-full bg-amber-stage" aria-hidden="true" />
+            <h2
+              id="recording-review-title"
+              className="font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted"
             >
-              <X className="h-4 w-4" />
-            </button>
+              Recording Review
+            </h2>
           </div>
+          <button
+            type="button"
+            onClick={close}
+            className="rounded-md p-1.5 text-ink-muted transition hover:bg-console-hover hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-stage"
+            aria-label="Close recording review"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
 
-          {/* Track info */}
-          <div className="mt-5 rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4">
-            <div className="flex items-center gap-3">
-              <span
-                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ring-1 ${
-                  isMix
-                    ? 'bg-violet-500/15 text-violet-200 ring-violet-400/30'
-                    : 'bg-fuchsia-500/15 text-fuchsia-200 ring-fuchsia-400/30'
-                }`}
-              >
-                {isMix ? <Music2 className="h-5 w-5" /> : <Mic2 className="h-5 w-5" />}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-[15px] font-bold text-white">
-                  {lastRecording.trackTitle || 'Untitled performance'}
-                </p>
-                <p className="text-[11px] text-slate-400">
-                  {new Date(lastRecording.createdAt).toLocaleString()}
-                </p>
-              </div>
-              <span
-                className={`ml-auto shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-black uppercase tracking-wider ${
-                  isMix
-                    ? 'border-violet-400/40 bg-violet-500/15 text-violet-100'
-                    : 'border-fuchsia-400/40 bg-fuchsia-500/15 text-fuchsia-100'
-                }`}
-              >
-                {modeLabel}
-              </span>
-            </div>
-
-            {/* Meta stats */}
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              <div className="rounded-xl border border-white/[0.06] bg-black/25 px-3 py-2">
-                <p className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-slate-500">
-                  Duration
-                </p>
-                <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-100">
-                  {formatDuration(lastRecording.durationSec)}
-                </p>
-              </div>
-              <div className="rounded-xl border border-white/[0.06] bg-black/25 px-3 py-2">
-                <p className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-slate-500">
-                  Format
-                </p>
-                <p
-                  className="mt-0.5 truncate font-mono text-[11px] font-semibold text-slate-100"
-                  title={lastRecording.mimeType}
-                >
-                  {lastRecording.mimeType.split(';')[0] || 'audio/webm'}
-                </p>
-              </div>
-              <div className="rounded-xl border border-white/[0.06] bg-black/25 px-3 py-2">
-                <p className="text-[9.5px] font-bold uppercase tracking-[0.16em] text-slate-500">
-                  File
-                </p>
-                <p className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-slate-100">
-                  {formatFileSize(lastRecording.blob.size)}
-                </p>
-              </div>
+        <div className="px-5 pb-5 pt-5">
+          {/* Track */}
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-hairline-strong bg-console-raised text-ink-muted">
+              {isMix ? (
+                <Music2 className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Mic2 className="h-4 w-4" aria-hidden="true" />
+              )}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate font-display text-base font-semibold text-ink">
+                {lastRecording.trackTitle || 'Untitled performance'}
+              </p>
+              <p className="text-xs text-ink-faint">
+                {new Date(lastRecording.createdAt).toLocaleString()}
+              </p>
             </div>
           </div>
 
-          {/* Player */}
-          <div className="mt-4 rounded-2xl border border-white/[0.08] bg-black/40 p-3">
+          {/* Tape-deck playback strip */}
+          <div className="mt-5 rounded-md border border-hairline bg-booth p-3">
             <audio
               controls
               src={lastRecording.blobUrl}
@@ -156,6 +102,30 @@ export function RecordingReviewModal() {
             >
               Your browser does not support the audio element.
             </audio>
+            <dl className="mt-3 grid grid-cols-4 divide-x divide-hairline border-t border-hairline pt-3 font-mono text-xs">
+              <div className="px-3 first:pl-0">
+                <dt className="text-[10px] uppercase tracking-[0.14em] text-ink-faint">Source</dt>
+                <dd className="mt-1 text-ink">{modeLabel}</dd>
+              </div>
+              <div className="px-3">
+                <dt className="text-[10px] uppercase tracking-[0.14em] text-ink-faint">Length</dt>
+                <dd className="mt-1 tabular-nums text-ink">
+                  {formatDuration(lastRecording.durationSec)}
+                </dd>
+              </div>
+              <div className="min-w-0 px-3">
+                <dt className="text-[10px] uppercase tracking-[0.14em] text-ink-faint">Format</dt>
+                <dd className="mt-1 truncate text-ink" title={lastRecording.mimeType}>
+                  {lastRecording.mimeType.split(';')[0] || 'audio/webm'}
+                </dd>
+              </div>
+              <div className="px-3 last:pr-0">
+                <dt className="text-[10px] uppercase tracking-[0.14em] text-ink-faint">Size</dt>
+                <dd className="mt-1 tabular-nums text-ink">
+                  {formatFileSize(lastRecording.blob.size)}
+                </dd>
+              </div>
+            </dl>
           </div>
 
           {/* Actions */}
@@ -163,20 +133,20 @@ export function RecordingReviewModal() {
             <button
               type="button"
               onClick={close}
-              className="flex-1 rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-xs font-bold text-slate-200 transition hover:border-white/20 hover:bg-white/[0.08] hover:text-white"
+              className="flex-1 rounded-md border border-hairline-strong bg-console-raised px-4 py-2.5 text-[13px] font-medium text-ink transition hover:bg-console-hover active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-stage"
             >
               Back to Stage
             </button>
             <a
               href={lastRecording.blobUrl}
               download={downloadName}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-fuchsia-500 to-violet-500 px-4 py-2.5 text-xs font-black text-white shadow-[0_10px_30px_rgba(168,85,247,0.4)] transition hover:brightness-110"
+              className="flex flex-1 items-center justify-center gap-2 rounded-md bg-amber-stage px-4 py-2.5 text-[13px] font-semibold text-booth transition hover:brightness-110 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 focus-visible:ring-offset-console"
             >
-              <Download className="h-4 w-4" />
+              <Download className="h-4 w-4" aria-hidden="true" />
               Download Performance
             </a>
           </div>
-          <p className="mt-3 text-center font-mono text-[10px] text-slate-600">
+          <p className="mt-3 truncate text-center font-mono text-[11px] text-ink-faint">
             {downloadName}
           </p>
         </div>
