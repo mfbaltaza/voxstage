@@ -178,10 +178,10 @@ export function AudioCheckModal() {
       const pct = Math.max(0, Math.min(100, ((db - METER_MIN_DB) / -METER_MIN_DB) * 100));
       smooth = pct > smooth ? pct : smooth * 0.88 + pct * 0.12;
 
-      if (pct >= peak || now > peakHoldUntil) {
+      if (pct >= peak) {
         peak = pct;
         peakHoldUntil = now + 700;
-      } else {
+      } else if (now > peakHoldUntil) {
         peak = Math.max(smooth, peak - 0.35);
       }
 
