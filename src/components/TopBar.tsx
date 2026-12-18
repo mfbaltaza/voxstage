@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import {
   AudioLines,
   Headphones,
@@ -12,6 +12,7 @@ import {
   Settings2,
   X,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/useAppStore';
 import { formatKeyScale } from '../music/scales';
 
@@ -26,52 +27,101 @@ function formatElapsed(totalSec: number): string {
   return `${pad2(m)}:${pad2(s)}`;
 }
 
-function useRecordingElapsed(startTime: number | null): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (startTime == null) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, [startTime]);
-  if (startTime == null) return 0;
-  return Math.max(0, (now - startTime) / 1000);
-}
+const RecordingBadge = memo(function RecordingBadge() {
+  const { isRecording, recordingStartTime, recordingMode } = useAppStore(
+    useShallow((s) => ({
+      isRecording: s.isRecording,
+      recordingStartTime: s.recordingStartTime,
+      recordingMode: s.recordingMode,
+    }))
+  );
+  const elapsedRef = useRef<HTMLSpanElement | null>(null);
 
-export function TopBar() {
+  useEffect(() => {
+    if (!isRecording || recordingStartTime == null) return;
+    const paint = () => {
+      const el = elapsedRef.current;
+      if (!el) return;
+      el.textContent = formatElapsed(Math.max(0, (Date.now() - recordingStartTime) / 1000));
+    };
+    paint();
+    const id = window.setInterval(paint, 500);
+    return () => window.clearInterval(id);
+  }, [isRecording, recordingStartTime]);
+
+  if (!isRecording) return null;
+
+  const initialElapsed =
+    recordingStartTime != null ? Math.max(0, (Date.now() - recordingStartTime) / 1000) : 0;
+
+  return (
+    <div
+      className="flex items-center gap-1.5 rounded-md border border-[#E5484D]/50 bg-[#E5484D]/15 px-2 py-1 text-[11.5px] font-semibold text-[#F2EFE9]"
+      title={`Recording ${recordingMode === 'mix' ? 'vocals + song' : 'vocals only'}`}
+    >
+      <span className="h-2 w-2 rounded-full bg-[#E5484D]" aria-hidden="true" />
+      <span>Rec</span>
+      <span ref={elapsedRef} className="font-mono text-[11px] tabular-nums text-[#F2EFE9]/90">
+        {formatElapsed(initialElapsed)}
+      </span>
+    </div>
+  );
+});
+
+const KeyDetectBadge = memo(function KeyDetectBadge() {
+  const { status, detectedKeyRoot, detectedScale, confidence } = useAppStore(
+    useShallow((s) => ({
+      status: s.keyDetection.status,
+      detectedKeyRoot: s.keyDetection.detectedKeyRoot,
+      detectedScale: s.keyDetection.detectedScale,
+      confidence: s.keyDetection.confidence,
+    }))
+  );
+
+  if (status !== 'listening') return null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => useAppStore.getState().openDrawerTab('studio')}
+      title={
+        detectedKeyRoot !== null && detectedScale !== null
+          ? `Detected ${formatKeyScale(detectedKeyRoot, detectedScale)} (${Math.round(
+              confidence * 100
+            )}% confidence)`
+          : 'Listening to tab audio for key'
+      }
+      className="flex items-center gap-1.5 rounded-md border border-[#F5A623]/40 bg-[#F5A623]/10 px-2 py-1 text-[11.5px] font-medium text-[#F5A623] transition-colors hover:bg-[#F5A623]/15"
+    >
+      <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+      <span className="max-w-[130px] truncate">
+        {detectedKeyRoot !== null && detectedScale !== null
+          ? `Key ${formatKeyScale(detectedKeyRoot, detectedScale)}`
+          : 'Detecting key…'}
+      </span>
+    </button>
+  );
+});
+
+export const TopBar = memo(function TopBar() {
   const currentTrack = useAppStore((s) => s.currentTrack);
   const vocalKeyRoot = useAppStore((s) => s.vocalFx.keyRoot);
   const vocalScale = useAppStore((s) => s.vocalFx.scale);
   const isPlaying = useAppStore((s) => s.isPlaying);
   const cleanStageMode = useAppStore((s) => s.cleanStageMode);
-  const setCleanStageMode = useAppStore((s) => s.setCleanStageMode);
   const drawerOpen = useAppStore((s) => s.drawerOpen);
   const rightRailTab = useAppStore((s) => s.rightRailTab);
-  const openDrawerTab = useAppStore((s) => s.openDrawerTab);
-  const toggleDrawerTab = useAppStore((s) => s.toggleDrawerTab);
   const queueLength = useAppStore((s) => s.queue.length);
   const micStatus = useAppStore((s) => s.micStatus);
   const micMuted = useAppStore((s) => s.micMuted);
   const monitorEnabled = useAppStore((s) => s.monitorEnabled);
-  const setMonitorEnabled = useAppStore((s) => s.setMonitorEnabled);
-  const setHeadphoneWarningDismissed = useAppStore((s) => s.setHeadphoneWarningDismissed);
   const estimatedLatencyMs = useAppStore((s) => s.estimatedLatencyMs);
-  const setAudioCheckOpen = useAppStore((s) => s.setAudioCheckOpen);
-  const isRecording = useAppStore((s) => s.isRecording);
-  const recordingStartTime = useAppStore((s) => s.recordingStartTime);
-  const recordingMode = useAppStore((s) => s.recordingMode);
-  const keyDetectStatus = useAppStore((s) => s.keyDetection.status);
-  const detectedKeyRoot = useAppStore((s) => s.keyDetection.detectedKeyRoot);
-  const detectedScale = useAppStore((s) => s.keyDetection.detectedScale);
-  const detectConfidence = useAppStore((s) => s.keyDetection.confidence);
-
-  const elapsed = useRecordingElapsed(isRecording ? recordingStartTime : null);
 
   if (cleanStageMode) {
     return (
       <button
         type="button"
-        onClick={() => setCleanStageMode(false)}
+        onClick={() => useAppStore.getState().setCleanStageMode(false)}
         className="group fixed right-3 top-3 z-[80] flex items-center gap-2 rounded-lg border border-[#2C2C34] bg-[#141417]/90 py-1.5 pl-3 pr-2.5 text-xs font-medium text-[#F2EFE9] backdrop-blur-md transition-colors hover:border-[#F5A623]/60 active:scale-[0.98]"
         title="Exit focus mode (Esc or C)"
       >
@@ -153,7 +203,7 @@ export function TopBar() {
             </div>
             <button
               type="button"
-              onClick={() => openDrawerTab('studio')}
+              onClick={() => useAppStore.getState().openDrawerTab('studio')}
               title="Change vocal key and scale (S)"
               aria-label={`Key ${formatKeyScale(vocalKeyRoot, vocalScale)} — open Vocal Studio`}
               className="ml-0.5 flex shrink-0 items-center gap-1 rounded-md border border-[#26262C] bg-[#1C1C21] px-2 py-0.5 font-mono text-[11.5px] font-medium text-[#F2EFE9] transition-colors hover:border-[#F5A623]/55 hover:bg-[#24242B] active:scale-[0.98]"
@@ -174,48 +224,17 @@ export function TopBar() {
 
       {/* Right controls */}
       <div className="flex shrink-0 items-center gap-1.5">
-        {isRecording && (
-          <div
-            className="flex items-center gap-1.5 rounded-md border border-[#E5484D]/50 bg-[#E5484D]/15 px-2 py-1 text-[11.5px] font-semibold text-[#F2EFE9]"
-            title={`Recording ${recordingMode === 'mix' ? 'vocals + song' : 'vocals only'}`}
-          >
-            <span className="h-2 w-2 rounded-full bg-[#E5484D]" aria-hidden="true" />
-            <span>Rec</span>
-            <span className="font-mono text-[11px] tabular-nums text-[#F2EFE9]/90">
-              {formatElapsed(elapsed)}
-            </span>
-          </div>
-        )}
-
-        {keyDetectStatus === 'listening' && (
-          <button
-            type="button"
-            onClick={() => openDrawerTab('studio')}
-            title={
-              detectedKeyRoot !== null && detectedScale !== null
-                ? `Detected ${formatKeyScale(detectedKeyRoot, detectedScale)} (${Math.round(
-                    detectConfidence * 100
-                  )}% confidence)`
-                : 'Listening to tab audio for key'
-            }
-            className="flex items-center gap-1.5 rounded-md border border-[#F5A623]/40 bg-[#F5A623]/10 px-2 py-1 text-[11.5px] font-medium text-[#F5A623] transition-colors hover:bg-[#F5A623]/15"
-          >
-            <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="max-w-[130px] truncate">
-              {detectedKeyRoot !== null && detectedScale !== null
-                ? `Key ${formatKeyScale(detectedKeyRoot, detectedScale)}`
-                : 'Detecting key…'}
-            </span>
-          </button>
-        )}
+        <RecordingBadge />
+        <KeyDetectBadge />
 
         {micStatus === 'ready' && (
           <button
             type="button"
             onClick={() => {
-              const next = !monitorEnabled;
-              if (next) setHeadphoneWarningDismissed(true);
-              setMonitorEnabled(next);
+              const store = useAppStore.getState();
+              const next = !store.monitorEnabled;
+              if (next) store.setHeadphoneWarningDismissed(true);
+              store.setMonitorEnabled(next);
             }}
             aria-pressed={monitorEnabled}
             title={
@@ -239,7 +258,7 @@ export function TopBar() {
         {/* Audio check */}
         <button
           type="button"
-          onClick={() => setAudioCheckOpen(true)}
+          onClick={() => useAppStore.getState().setAudioCheckOpen(true)}
           title="Audio check and calibration"
           className={`flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-[12px] font-medium transition-colors active:scale-[0.98] ${micTone}`}
         >
@@ -270,7 +289,7 @@ export function TopBar() {
         {/* Drawer toggles */}
         <button
           type="button"
-          onClick={() => toggleDrawerTab('studio')}
+          onClick={() => useAppStore.getState().toggleDrawerTab('studio')}
           aria-pressed={studioActive}
           aria-controls="studio-drawer"
           title="Toggle Vocal Studio drawer (S)"
@@ -289,7 +308,7 @@ export function TopBar() {
 
         <button
           type="button"
-          onClick={() => toggleDrawerTab('queue')}
+          onClick={() => useAppStore.getState().toggleDrawerTab('queue')}
           aria-pressed={queueActive}
           aria-controls="studio-drawer"
           title="Toggle Song Queue drawer (Q)"
@@ -318,7 +337,7 @@ export function TopBar() {
         {/* Stage Focus mode */}
         <button
           type="button"
-          onClick={() => setCleanStageMode(true)}
+          onClick={() => useAppStore.getState().setCleanStageMode(true)}
           title="Enter Stage Focus mode — hides chrome for singing (C or F)"
           className="flex h-7 items-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] px-2.5 text-[12px] font-medium text-[#9A968E] transition-colors hover:border-[#383842] hover:bg-[#24242B] hover:text-[#F2EFE9] active:scale-[0.98]"
         >
@@ -331,6 +350,6 @@ export function TopBar() {
       </div>
     </header>
   );
-}
+});
 
 export default TopBar;

@@ -167,6 +167,7 @@ interface AppState {
   resetPerformance: () => void;
   triggerHype: (emoji: string, label?: string, color?: string) => void;
   pruneHype: (id: number) => void;
+  pruneHypes: (ids: readonly number[]) => void;
 
   setRecordingState: (isRecording: boolean, startTime?: number | null) => void;
   setRecordingMode: (mode: RecordingMode) => void;
@@ -223,9 +224,16 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   keyDetection: { ...INITIAL_KEY_DETECTION_STATE },
 
-  setMicStatus: (micStatus, micError = null) => set({ micStatus, micError }),
-  setMicMuted: (micMuted) => set({ micMuted }),
-  setMonitorEnabled: (monitorEnabled) => set({ monitorEnabled }),
+  setMicStatus: (micStatus, micError = null) =>
+    set((s) =>
+      s.micStatus === micStatus && s.micError === micError
+        ? s
+        : { micStatus, micError }
+    ),
+  setMicMuted: (micMuted) =>
+    set((s) => (s.micMuted === micMuted ? s : { micMuted })),
+  setMonitorEnabled: (monitorEnabled) =>
+    set((s) => (s.monitorEnabled === monitorEnabled ? s : { monitorEnabled })),
   setHeadphoneWarningDismissed: (headphoneWarningDismissed) =>
     set({ headphoneWarningDismissed }),
   setAudioDiagnostics: (info) =>
@@ -249,10 +257,23 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSelectedOutputId: (selectedOutputId) => set({ selectedOutputId }),
 
   setVocalFx: (patch, markCustom = true) =>
-    set((s) => ({
-      vocalFx: { ...s.vocalFx, ...patch },
-      activePreset: markCustom ? 'custom' : s.activePreset,
-    })),
+    set((s) => {
+      const nextPreset = markCustom ? 'custom' : s.activePreset;
+      let changed = nextPreset !== s.activePreset;
+      if (!changed) {
+        for (const key of Object.keys(patch) as (keyof VocalFxParams)[]) {
+          if (!Object.is(s.vocalFx[key], patch[key])) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (!changed) return s;
+      return {
+        vocalFx: { ...s.vocalFx, ...patch },
+        activePreset: nextPreset,
+      };
+    }),
 
   applyPresetState: (activePreset, params) =>
     set((s) => ({
@@ -266,9 +287,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
 
   setKeyScale: (keyRoot, scale) =>
-    set((s) => ({
-      vocalFx: { ...s.vocalFx, keyRoot, scale },
-    })),
+    set((s) =>
+      s.vocalFx.keyRoot === keyRoot && s.vocalFx.scale === scale
+        ? s
+        : { vocalFx: { ...s.vocalFx, keyRoot, scale } }
+    ),
 
   playTrack: (track) =>
     set((s) => ({
@@ -338,10 +361,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
 
-  setMusicVolume: (musicVolume) => set({ musicVolume }),
-  setIsPlaying: (isPlaying) => set({ isPlaying }),
+  setMusicVolume: (musicVolume) =>
+    set((s) => (s.musicVolume === musicVolume ? s : { musicVolume })),
+  setIsPlaying: (isPlaying) =>
+    set((s) => (s.isPlaying === isPlaying ? s : { isPlaying })),
   setPlayerError: (playerError) => set({ playerError }),
-  setDurationSec: (durationSec) => set({ durationSec }),
+  setDurationSec: (durationSec) =>
+    set((s) => (s.durationSec === durationSec ? s : { durationSec })),
   requestSeek: (seekRequestSec) => set({ seekRequestSec }),
   clearSeekRequest: () => set({ seekRequestSec: null }),
   requestPlayToggle: () => set((s) => ({ playToggleSeq: s.playToggleSeq + 1 })),
@@ -367,7 +393,26 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAudioCheckOpen: (audioCheckOpen) => set({ audioCheckOpen }),
   setResultsOpen: (resultsOpen) => set({ resultsOpen }),
 
-  updatePerformance: (performance) => set({ performance }),
+  updatePerformance: (performance) =>
+    set((s) => {
+      const p = s.performance;
+      if (
+        p.score === performance.score &&
+        p.combo === performance.combo &&
+        p.maxCombo === performance.maxCombo &&
+        p.multiplier === performance.multiplier &&
+        p.stars === performance.stars &&
+        p.stability === performance.stability &&
+        p.accuracyPct === performance.accuracyPct &&
+        p.voicedFrames === performance.voicedFrames &&
+        p.onKeyFrames === performance.onKeyFrames &&
+        p.lastJudgment === performance.lastJudgment &&
+        p.judgmentSeq === performance.judgmentSeq
+      ) {
+        return s;
+      }
+      return { performance };
+    }),
   resetPerformance: () =>
     set({ performance: { ...INITIAL_PERFORMANCE_STATS } }),
 
@@ -379,7 +424,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       return { hypeEvents: next };
     }),
   pruneHype: (id) =>
-    set((s) => ({ hypeEvents: s.hypeEvents.filter((e) => e.id !== id) })),
+    set((s) => {
+      const next = s.hypeEvents.filter((e) => e.id !== id);
+      return next.length === s.hypeEvents.length ? s : { hypeEvents: next };
+    }),
+  pruneHypes: (ids) =>
+    set((s) => {
+      if (ids.length === 0 || s.hypeEvents.length === 0) return s;
+      const removeSet = new Set(ids);
+      const next = s.hypeEvents.filter((e) => !removeSet.has(e.id));
+      return next.length === s.hypeEvents.length ? s : { hypeEvents: next };
+    }),
 
   setRecordingState: (isRecording, recordingStartTime = null) =>
     set({ isRecording, recordingStartTime }),
@@ -388,9 +443,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRecordingReviewOpen: (recordingReviewOpen) => set({ recordingReviewOpen }),
 
   setKeyDetection: (patch) =>
-    set((s) => ({
-      keyDetection: { ...s.keyDetection, ...patch },
-    })),
+    set((s) => {
+      let changed = false;
+      for (const key of Object.keys(patch) as (keyof KeyDetectionState)[]) {
+        if (!Object.is(s.keyDetection[key], patch[key])) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return s;
+      return { keyDetection: { ...s.keyDetection, ...patch } };
+    }),
   setKeyDetectionAutoApply: (autoApply) =>
     set((s) => ({
       keyDetection: {

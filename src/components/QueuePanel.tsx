@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import {
   Check,
@@ -14,6 +14,7 @@ import {
   X,
   Youtube,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/useAppStore';
 import { formatKeyScale } from '../music/scales';
 import { CURATED_TRACKS, findCuratedTrackByVideoId } from '../youtube/curatedTracks';
@@ -70,7 +71,28 @@ async function hydrateYouTubeTrack(videoId: string): Promise<TrackItem> {
   };
 }
 
-function Pill({
+/**
+ * Start a track immediately. A shallow clone guarantees a fresh object
+ * identity, so re-selecting the song that's already loaded reloads & replays it.
+ */
+function playTrackNow(track: TrackItem): void {
+  const store = useAppStore.getState();
+  // The auto-seeded first track is cued paused; a user-initiated play always starts sound.
+  if (!store.currentTrack) store.setIsPlaying(true);
+  store.playTrack({ ...track });
+}
+
+function enqueueTrack(track: TrackItem): void {
+  const store = useAppStore.getState();
+  if (!store.currentTrack) {
+    store.setIsPlaying(true);
+    store.playTrack({ ...track });
+    return;
+  }
+  store.addToQueue({ ...track });
+}
+
+const Pill = memo(function Pill({
   children,
   tone = 'violet',
 }: {
@@ -90,24 +112,21 @@ function Pill({
       {children}
     </span>
   );
-}
+});
 
-export function QueuePanel() {
-  const currentTrack = useAppStore((s) => s.currentTrack);
-  const queue = useAppStore((s) => s.queue);
-  const removeFromQueue = useAppStore((s) => s.removeFromQueue);
-  const moveQueueItem = useAppStore((s) => s.moveQueueItem);
-  const playNextInQueue = useAppStore((s) => s.playNextInQueue);
+const YouTubeLoaderSection = memo(function YouTubeLoaderSection() {
+  const { currentArtist, currentTitle } = useAppStore(
+    useShallow((s) => ({
+      currentArtist: s.currentTrack?.artist ?? '',
+      currentTitle: s.currentTrack?.title ?? '',
+    }))
+  );
 
-  // ---- Song loader state ----
   const [input, setInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [busy, setBusy] = useState<BusyKind>(null);
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
-
-  // ---- Library filter ----
-  const [filter, setFilter] = useState('');
 
   const showFeedback = useCallback((kind: 'ok' | 'error', text: string) => {
     setFeedback({ kind, text });
@@ -119,33 +138,6 @@ export function QueuePanel() {
       feedbackTimerRef.current = null;
     }, 3200);
   }, []);
-
-  /**
-   * Start a track immediately. A shallow clone guarantees a fresh object
-   * identity, so re-selecting the song that's already loaded reloads & replays it.
-   */
-  const playNow = useCallback(
-    (track: TrackItem) => {
-      const store = useAppStore.getState();
-      // The auto-seeded first track is cued paused; a user-initiated play always starts sound.
-      if (!store.currentTrack) store.setIsPlaying(true);
-      store.playTrack({ ...track });
-    },
-    []
-  );
-
-  const queueTrack = useCallback(
-    (track: TrackItem) => {
-      const store = useAppStore.getState();
-      if (!store.currentTrack) {
-        store.setIsPlaying(true);
-        store.playTrack({ ...track });
-        return;
-      }
-      store.addToQueue({ ...track });
-    },
-    []
-  );
 
   useEffect(() => {
     return () => {
@@ -161,13 +153,9 @@ export function QueuePanel() {
     const typed = input.trim();
     // If the input is a pasted link/ID, search for the currently playing song instead.
     const query =
-      typed && !inputVideoId
-        ? typed
-        : currentTrack
-          ? `${currentTrack.artist} ${currentTrack.title}`.trim()
-          : '';
+      typed && !inputVideoId ? typed : `${currentArtist} ${currentTitle}`.trim();
     return buildYouTubeKaraokeSearchUrl(query, 'karaoke');
-  }, [input, inputVideoId, currentTrack]);
+  }, [input, inputVideoId, currentArtist, currentTitle]);
 
   const submitInput = useCallback(
     async (mode: Exclude<BusyKind, null>) => {
@@ -185,11 +173,11 @@ export function QueuePanel() {
       try {
         const track = await hydrateYouTubeTrack(videoId);
         if (mode === 'play') {
-          playNow(track);
+          playTrackNow(track);
           setInput('');
           showFeedback('ok', `Now playing “${track.title}”`);
         } else {
-          queueTrack(track);
+          enqueueTrack(track);
           setInput('');
           showFeedback('ok', `Added “${track.title}” to the queue`);
         }
@@ -203,7 +191,7 @@ export function QueuePanel() {
         setBusy(null);
       }
     },
-    [busy, input, playNow, queueTrack, showFeedback]
+    [busy, input, showFeedback]
   );
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
@@ -211,10 +199,354 @@ export function QueuePanel() {
     void submitInput('play');
   };
 
-  const handlePlayQueueItem = (track: TrackItem) => {
-    removeFromQueue(track.id);
-    playNow(track);
-  };
+  const isBusy = busy !== null;
+
+  return (
+    <section className="px-4 py-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Youtube className="h-4 w-4 text-[#F5A623]" />
+          <h2 className="text-[13px] font-semibold text-[#F2EFE9]">Load from YouTube</h2>
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} className="relative mt-3">
+        <label htmlFor="voxstage-youtube-input" className="sr-only">
+          YouTube URL or video ID
+        </label>
+        <div className="relative">
+          <input
+            id="voxstage-youtube-input"
+            type="text"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              if (inputError) setInputError(null);
+            }}
+            placeholder="Paste YouTube URL or video ID…"
+            disabled={isBusy}
+            aria-invalid={inputError ? true : undefined}
+            aria-describedby={inputError ? 'voxstage-youtube-input-error' : undefined}
+            className={`w-full rounded-xl border bg-black/35 py-2.5 pl-3 pr-9 text-[12.5px] text-slate-100 placeholder:text-slate-500 shadow-inner outline-none transition focus:bg-black/50 disabled:opacity-60 ${
+              inputError
+                ? 'border-rose-400/60 focus:border-rose-300 focus:ring-2 focus:ring-rose-400/25'
+                : 'border-white/10 focus:border-violet-400/70 focus:ring-2 focus:ring-violet-500/25'
+            }`}
+          />
+          {input.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setInput('');
+                setInputError(null);
+              }}
+              disabled={isBusy}
+              title="Clear input"
+              aria-label="Clear YouTube input"
+              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/10 hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {inputError && (
+          <p
+            id="voxstage-youtube-input-error"
+            role="alert"
+            className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-rose-300"
+          >
+            <span className="mt-[3px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400" />
+            {inputError}
+          </p>
+        )}
+
+        <div className="mt-2.5 grid grid-cols-2 gap-2">
+          <button
+            type="submit"
+            disabled={isBusy}
+            title="Load and play this video now"
+            className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-[#F5A623] text-[12px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busy === 'play' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5" fill="currentColor" />
+            )}
+            {busy === 'play' ? 'Loading…' : 'Play Now'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void submitInput('queue')}
+            disabled={isBusy}
+            title="Add this video to the Up Next queue"
+            className="flex h-8 items-center justify-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] text-[12px] font-medium text-[#F2EFE9] transition-colors hover:border-[#3A3A44] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {busy === 'queue' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            + Queue
+          </button>
+        </div>
+      </form>
+
+      {feedback && (
+        <p
+          role="status"
+          className={`relative mt-2 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
+            feedback.kind === 'ok'
+              ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
+              : 'border-rose-400/25 bg-rose-500/10 text-rose-200'
+          }`}
+        >
+          {feedback.kind === 'ok' && <Check className="mt-px h-3.5 w-3.5 shrink-0" />}
+          <span className="min-w-0 break-words">{feedback.text}</span>
+        </p>
+      )}
+
+      <div className="relative mt-2.5 flex flex-col gap-2">
+        <a
+          href={karaokeSearchUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Open YouTube search for a karaoke version of this song"
+          className="group inline-flex items-center justify-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] px-2.5 py-1.5 text-[12px] font-medium text-[#F2EFE9] transition-colors hover:border-[#3A3A44]"
+        >
+          <Search className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
+          <span className="truncate">Search karaoke on YouTube</span>
+        </a>
+      </div>
+    </section>
+  );
+});
+
+const QueueItemRow = memo(function QueueItemRow({
+  track,
+  index,
+  isLast,
+}: {
+  track: TrackItem;
+  index: number;
+  isLast: boolean;
+}) {
+  const keyLabel = formatKeyScale(track.keyRoot, track.scale);
+
+  return (
+    <li className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-2 transition hover:border-white/15 hover:bg-white/[0.05]">
+      <div className="flex items-start gap-2.5">
+        <span className="mt-1.5 w-4 shrink-0 text-center font-mono text-[10.5px] font-bold tabular-nums text-slate-500">
+          {index + 1}
+        </span>
+        <div className="relative h-[42px] w-[64px] shrink-0 overflow-hidden rounded-lg bg-black/50 ring-1 ring-white/10">
+          {track.thumbnailUrl ? (
+            <img
+              src={track.thumbnailUrl}
+              alt=""
+              loading="lazy"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center">
+              <Youtube className="h-4 w-4 text-slate-600" />
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p
+            className="truncate text-[12.5px] font-semibold leading-tight text-slate-100"
+            title={track.title}
+          >
+            {track.title}
+          </p>
+          <p className="mt-0.5 truncate text-[11px] leading-tight text-slate-400">
+            {track.artist}
+          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            <Pill>{keyLabel}</Pill>
+            {typeof track.bpm === 'number' && <Pill tone="cyan">{track.bpm} BPM</Pill>}
+          </div>
+        </div>
+      </div>
+      <div className="mt-2 flex items-center gap-1 pl-6">
+        <button
+          type="button"
+          onClick={() => {
+            useAppStore.getState().removeFromQueue(track.id);
+            playTrackNow(track);
+          }}
+          title={`Play “${track.title}” now`}
+          aria-label={`Play ${track.title} now`}
+          className="flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border border-fuchsia-400/25 bg-fuchsia-500/10 text-[11px] font-bold text-fuchsia-100 transition hover:border-fuchsia-300/70 hover:bg-fuchsia-500/25 hover:text-white active:scale-[0.98]"
+        >
+          <Play className="h-3 w-3" fill="currentColor" />
+          Play Now
+        </button>
+        <button
+          type="button"
+          onClick={() => useAppStore.getState().moveQueueItem(index, index - 1)}
+          disabled={index === 0}
+          title="Move up"
+          aria-label={`Move ${track.title} up in the queue`}
+          className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.06] text-slate-400 transition hover:border-white/15 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:border-white/[0.06] disabled:hover:bg-transparent"
+        >
+          <ChevronUp className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => useAppStore.getState().moveQueueItem(index, index + 1)}
+          disabled={isLast}
+          title="Move down"
+          aria-label={`Move ${track.title} down in the queue`}
+          className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.06] text-slate-400 transition hover:border-white/15 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:border-white/[0.06] disabled:hover:bg-transparent"
+        >
+          <ChevronDown className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => useAppStore.getState().removeFromQueue(track.id)}
+          title="Remove from queue"
+          aria-label={`Remove ${track.title} from the queue`}
+          className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.06] text-slate-400 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-300"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </li>
+  );
+});
+
+const UpNextQueueSection = memo(function UpNextQueueSection() {
+  const queue = useAppStore((s) => s.queue);
+
+  return (
+    <section aria-label="Up Next queue">
+      <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+        <div className="flex items-center gap-2">
+          <ListMusic className="h-4 w-4 text-fuchsia-300" />
+          <h2 className="text-[13px] font-bold tracking-tight text-white">Up Next</h2>
+          <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-300">
+            {queue.length}
+          </span>
+        </div>
+        {queue.length > 0 && (
+          <button
+            type="button"
+            onClick={() => useAppStore.getState().playNextInQueue()}
+            title="Skip to the next queued song"
+            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10.5px] font-semibold text-slate-300 transition hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white"
+          >
+            <SkipForward className="h-3 w-3" />
+            Next
+          </button>
+        )}
+      </div>
+
+      {queue.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-3.5 py-5 text-center">
+          <ListMusic className="mx-auto h-5 w-5 text-slate-600" />
+          <p className="mt-2 text-[12px] font-semibold text-slate-300">Your queue is empty</p>
+          <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+            Add songs from the curated library below or paste any karaoke link above.
+          </p>
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {queue.map((track, index) => (
+            <QueueItemRow
+              key={`${track.id}-${index}`}
+              track={track}
+              index={index}
+              isLast={index === queue.length - 1}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+});
+
+const CuratedTrackRow = memo(function CuratedTrackRow({
+  track,
+  active,
+}: {
+  track: TrackItem;
+  active: boolean;
+}) {
+  const keyLabel = formatKeyScale(track.keyRoot, track.scale);
+
+  return (
+    <li
+      className={`rounded-2xl border p-2.5 transition ${
+        active
+          ? 'border-fuchsia-400/40 bg-gradient-to-br from-fuchsia-500/[0.12] to-violet-500/[0.06] shadow-[0_0_28px_-14px_rgba(217,70,239,0.7)]'
+          : 'border-white/[0.07] bg-white/[0.03] hover:border-white/15 hover:bg-white/[0.05]'
+      }`}
+    >
+      <div className="flex items-start gap-2.5">
+        <div className="relative h-[52px] w-[86px] shrink-0 overflow-hidden rounded-lg bg-black/50 ring-1 ring-white/10">
+          <img
+            src={track.thumbnailUrl}
+            alt=""
+            loading="lazy"
+            className="h-full w-full object-cover"
+          />
+          {active && (
+            <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-black/70 py-0.5 text-[8.5px] font-black uppercase tracking-wider text-fuchsia-200">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-fuchsia-400" />
+              On Stage
+            </span>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-1.5">
+            <p className="truncate text-[13px] font-bold leading-tight text-slate-50">
+              {track.title}
+            </p>
+          </div>
+          <p className="mt-0.5 truncate text-[11.5px] leading-tight text-slate-400">
+            {track.artist}
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            <Pill>{keyLabel}</Pill>
+            {typeof track.bpm === 'number' && <Pill tone="cyan">{track.bpm} BPM</Pill>}
+            {active && <Pill tone="emerald">Now Playing</Pill>}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-2 grid grid-cols-2 gap-1.5">
+        <button
+          type="button"
+          onClick={() => playTrackNow(track)}
+          title={`Play ${track.artist} – ${track.title} now`}
+          className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-fuchsia-500/90 via-violet-500/90 to-indigo-500/90 text-[11.5px] font-bold text-white shadow-[0_6px_18px_-8px_rgba(168,85,247,0.8)] ring-1 ring-white/10 transition hover:brightness-110 active:scale-[0.98]"
+        >
+          <Play className="h-3 w-3" fill="currentColor" />
+          Play Now
+        </button>
+        <button
+          type="button"
+          onClick={() => enqueueTrack(track)}
+          title={`Add ${track.artist} – ${track.title} to the queue`}
+          className="flex h-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-[11.5px] font-bold text-slate-200 transition hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white active:scale-[0.98]"
+        >
+          + Queue
+        </button>
+      </div>
+    </li>
+  );
+});
+
+const CuratedLibrarySection = memo(function CuratedLibrarySection() {
+  const { currentTrackId, currentVideoId } = useAppStore(
+    useShallow((s) => ({
+      currentTrackId: s.currentTrack?.id ?? null,
+      currentVideoId: s.currentTrack?.videoId ?? null,
+    }))
+  );
+
+  const [filter, setFilter] = useState('');
 
   const normalizedFilter = filter.trim().toLowerCase();
   const filteredTracks = useMemo(() => {
@@ -233,395 +565,89 @@ export function QueuePanel() {
     });
   }, [normalizedFilter]);
 
-  const isCurrentTrack = (track: TrackItem): boolean =>
-    Boolean(
-      currentTrack &&
-        (currentTrack.id === track.id ||
-          currentTrack.videoId === track.videoId ||
-          currentTrack.videoId === track.backupVideoIds?.[0])
-    );
+  return (
+    <section aria-label="Curated Karaoke Library">
+      <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+        <div className="flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-cyan-300" />
+          <h2 className="text-[13px] font-bold tracking-tight text-white">
+            Curated Karaoke Library
+          </h2>
+          <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-300">
+            {normalizedFilter
+              ? `${filteredTracks.length}/${CURATED_TRACKS.length}`
+              : CURATED_TRACKS.length}
+          </span>
+        </div>
+      </div>
 
-  const isBusy = busy !== null;
+      <div className="relative mb-2.5">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+        <label htmlFor="voxstage-library-filter" className="sr-only">
+          Filter curated karaoke library
+        </label>
+        <input
+          id="voxstage-library-filter"
+          type="search"
+          autoComplete="off"
+          spellCheck={false}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="Filter by song, artist, key, or BPM…"
+          className="w-full rounded-xl border border-white/10 bg-black/30 py-2 pl-8 pr-8 text-[12px] text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-cyan-400/60 focus:bg-black/45 focus:ring-2 focus:ring-cyan-400/20"
+        />
+        {filter.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setFilter('')}
+            title="Clear filter"
+            aria-label="Clear library filter"
+            className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/10 hover:text-slate-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
 
+      {filteredTracks.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-3.5 py-5 text-center">
+          <Search className="mx-auto h-5 w-5 text-slate-600" />
+          <p className="mt-2 text-[12px] font-semibold text-slate-300">
+            No karaoke tracks match “{filter.trim()}”
+          </p>
+          <button
+            type="button"
+            onClick={() => setFilter('')}
+            className="mt-2 rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-violet-400/50 hover:text-white"
+          >
+            Clear filter
+          </button>
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {filteredTracks.map((track) => {
+            const active = Boolean(
+              currentTrackId !== null &&
+                (currentTrackId === track.id ||
+                  currentVideoId === track.videoId ||
+                  currentVideoId === track.backupVideoIds?.[0])
+            );
+            return <CuratedTrackRow key={track.id} track={track} active={active} />;
+          })}
+        </ul>
+      )}
+    </section>
+  );
+});
+
+export const QueuePanel = memo(function QueuePanel() {
   return (
     <div className="flex flex-col divide-y divide-[#26262C] pb-8">
-      {/* ------------------------------------------------------------------ */}
-      {/*  Song loader                                                        */}
-      {/* ------------------------------------------------------------------ */}
-      <section className="px-4 py-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Youtube className="h-4 w-4 text-[#F5A623]" />
-            <h2 className="text-[13px] font-semibold text-[#F2EFE9]">Load from YouTube</h2>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="relative mt-3">
-          <label htmlFor="voxstage-youtube-input" className="sr-only">
-            YouTube URL or video ID
-          </label>
-          <div className="relative">
-            <input
-              id="voxstage-youtube-input"
-              type="text"
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value);
-                if (inputError) setInputError(null);
-              }}
-              placeholder="Paste YouTube URL or video ID…"
-              disabled={isBusy}
-              aria-invalid={inputError ? true : undefined}
-              aria-describedby={inputError ? 'voxstage-youtube-input-error' : undefined}
-              className={`w-full rounded-xl border bg-black/35 py-2.5 pl-3 pr-9 text-[12.5px] text-slate-100 placeholder:text-slate-500 shadow-inner outline-none transition focus:bg-black/50 disabled:opacity-60 ${
-                inputError
-                  ? 'border-rose-400/60 focus:border-rose-300 focus:ring-2 focus:ring-rose-400/25'
-                  : 'border-white/10 focus:border-violet-400/70 focus:ring-2 focus:ring-violet-500/25'
-              }`}
-            />
-            {input.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setInput('');
-                  setInputError(null);
-                }}
-                disabled={isBusy}
-                title="Clear input"
-                aria-label="Clear YouTube input"
-                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/10 hover:text-slate-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          {inputError && (
-            <p
-              id="voxstage-youtube-input-error"
-              role="alert"
-              className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-snug text-rose-300"
-            >
-              <span className="mt-[3px] inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400" />
-              {inputError}
-            </p>
-          )}
-
-          <div className="mt-2.5 grid grid-cols-2 gap-2">
-            <button
-              type="submit"
-              disabled={isBusy}
-              title="Load and play this video now"
-              className="flex h-8 items-center justify-center gap-1.5 rounded-md bg-[#F5A623] text-[12px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {busy === 'play' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Play className="h-3.5 w-3.5" fill="currentColor" />
-              )}
-              {busy === 'play' ? 'Loading…' : 'Play Now'}
-            </button>
-            <button
-              type="button"
-              onClick={() => void submitInput('queue')}
-              disabled={isBusy}
-              title="Add this video to the Up Next queue"
-              className="flex h-8 items-center justify-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] text-[12px] font-medium text-[#F2EFE9] transition-colors hover:border-[#3A3A44] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {busy === 'queue' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              + Queue
-            </button>
-          </div>
-        </form>
-
-        {feedback && (
-          <p
-            role="status"
-            className={`relative mt-2 flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
-              feedback.kind === 'ok'
-                ? 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200'
-                : 'border-rose-400/25 bg-rose-500/10 text-rose-200'
-            }`}
-          >
-            {feedback.kind === 'ok' && <Check className="mt-px h-3.5 w-3.5 shrink-0" />}
-            <span className="min-w-0 break-words">{feedback.text}</span>
-          </p>
-        )}
-
-        <div className="relative mt-2.5 flex flex-col gap-2">
-          <a
-            href={karaokeSearchUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open YouTube search for a karaoke version of this song"
-            className="group inline-flex items-center justify-center gap-1.5 rounded-md border border-[#26262C] bg-[#1C1C21] px-2.5 py-1.5 text-[12px] font-medium text-[#F2EFE9] transition-colors hover:border-[#3A3A44]"
-          >
-            <Search className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" />
-            <span className="truncate">Search karaoke on YouTube</span>
-          </a>
-        </div>
-      </section>
-
-      {/* ------------------------------------------------------------------ */}
-      {/*  Up Next queue                                                      */}
-      {/* ------------------------------------------------------------------ */}
-      <section aria-label="Up Next queue">
-        <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
-          <div className="flex items-center gap-2">
-            <ListMusic className="h-4 w-4 text-fuchsia-300" />
-            <h2 className="text-[13px] font-bold tracking-tight text-white">Up Next</h2>
-            <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-300">
-              {queue.length}
-            </span>
-          </div>
-          {queue.length > 0 && (
-            <button
-              type="button"
-              onClick={playNextInQueue}
-              title="Skip to the next queued song"
-              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10.5px] font-semibold text-slate-300 transition hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white"
-            >
-              <SkipForward className="h-3 w-3" />
-              Next
-            </button>
-          )}
-        </div>
-
-        {queue.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-3.5 py-5 text-center">
-            <ListMusic className="mx-auto h-5 w-5 text-slate-600" />
-            <p className="mt-2 text-[12px] font-semibold text-slate-300">Your queue is empty</p>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
-              Add songs from the curated library below or paste any karaoke link above.
-            </p>
-          </div>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {queue.map((track, index) => {
-              const keyLabel = formatKeyScale(track.keyRoot, track.scale);
-              return (
-                <li
-                  key={`${track.id}-${index}`}
-                  className="rounded-xl border border-white/[0.07] bg-white/[0.03] p-2 transition hover:border-white/15 hover:bg-white/[0.05]"
-                >
-                  <div className="flex items-start gap-2.5">
-                    <span className="mt-1.5 w-4 shrink-0 text-center font-mono text-[10.5px] font-bold tabular-nums text-slate-500">
-                      {index + 1}
-                    </span>
-                    <div className="relative h-[42px] w-[64px] shrink-0 overflow-hidden rounded-lg bg-black/50 ring-1 ring-white/10">
-                      {track.thumbnailUrl ? (
-                        <img
-                          src={track.thumbnailUrl}
-                          alt=""
-                          loading="lazy"
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center">
-                          <Youtube className="h-4 w-4 text-slate-600" />
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className="truncate text-[12.5px] font-semibold leading-tight text-slate-100"
-                        title={track.title}
-                      >
-                        {track.title}
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px] leading-tight text-slate-400">
-                        {track.artist}
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-1">
-                        <Pill>{keyLabel}</Pill>
-                        {typeof track.bpm === 'number' && <Pill tone="cyan">{track.bpm} BPM</Pill>}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="mt-2 flex items-center gap-1 pl-6">
-                    <button
-                      type="button"
-                      onClick={() => handlePlayQueueItem(track)}
-                      title={`Play “${track.title}” now`}
-                      aria-label={`Play ${track.title} now`}
-                      className="flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border border-fuchsia-400/25 bg-fuchsia-500/10 text-[11px] font-bold text-fuchsia-100 transition hover:border-fuchsia-300/70 hover:bg-fuchsia-500/25 hover:text-white active:scale-[0.98]"
-                    >
-                      <Play className="h-3 w-3" fill="currentColor" />
-                      Play Now
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveQueueItem(index, index - 1)}
-                      disabled={index === 0}
-                      title="Move up"
-                      aria-label={`Move ${track.title} up in the queue`}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.06] text-slate-400 transition hover:border-white/15 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:border-white/[0.06] disabled:hover:bg-transparent"
-                    >
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => moveQueueItem(index, index + 1)}
-                      disabled={index === queue.length - 1}
-                      title="Move down"
-                      aria-label={`Move ${track.title} down in the queue`}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.06] text-slate-400 transition hover:border-white/15 hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-25 disabled:hover:border-white/[0.06] disabled:hover:bg-transparent"
-                    >
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeFromQueue(track.id)}
-                      title="Remove from queue"
-                      aria-label={`Remove ${track.title} from the queue`}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.06] text-slate-400 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-300"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      {/* ------------------------------------------------------------------ */}
-      {/*  Curated karaoke library                                            */}
-      {/* ------------------------------------------------------------------ */}
-      <section aria-label="Curated Karaoke Library">
-        <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-cyan-300" />
-            <h2 className="text-[13px] font-bold tracking-tight text-white">
-              Curated Karaoke Library
-            </h2>
-            <span className="rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-slate-300">
-              {normalizedFilter
-                ? `${filteredTracks.length}/${CURATED_TRACKS.length}`
-                : CURATED_TRACKS.length}
-            </span>
-          </div>
-        </div>
-
-        <div className="relative mb-2.5">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-          <label htmlFor="voxstage-library-filter" className="sr-only">
-            Filter curated karaoke library
-          </label>
-          <input
-            id="voxstage-library-filter"
-            type="search"
-            autoComplete="off"
-            spellCheck={false}
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter by song, artist, key, or BPM…"
-            className="w-full rounded-xl border border-white/10 bg-black/30 py-2 pl-8 pr-8 text-[12px] text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-cyan-400/60 focus:bg-black/45 focus:ring-2 focus:ring-cyan-400/20"
-          />
-          {filter.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setFilter('')}
-              title="Clear filter"
-              aria-label="Clear library filter"
-              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 transition hover:bg-white/10 hover:text-slate-200"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-
-        {filteredTracks.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-3.5 py-5 text-center">
-            <Search className="mx-auto h-5 w-5 text-slate-600" />
-            <p className="mt-2 text-[12px] font-semibold text-slate-300">
-              No karaoke tracks match “{filter.trim()}”
-            </p>
-            <button
-              type="button"
-              onClick={() => setFilter('')}
-              className="mt-2 rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-violet-400/50 hover:text-white"
-            >
-              Clear filter
-            </button>
-          </div>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {filteredTracks.map((track) => {
-              const active = isCurrentTrack(track);
-              const keyLabel = formatKeyScale(track.keyRoot, track.scale);
-              return (
-                <li
-                  key={track.id}
-                  className={`rounded-2xl border p-2.5 transition ${
-                    active
-                      ? 'border-fuchsia-400/40 bg-gradient-to-br from-fuchsia-500/[0.12] to-violet-500/[0.06] shadow-[0_0_28px_-14px_rgba(217,70,239,0.7)]'
-                      : 'border-white/[0.07] bg-white/[0.03] hover:border-white/15 hover:bg-white/[0.05]'
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <div className="relative h-[52px] w-[86px] shrink-0 overflow-hidden rounded-lg bg-black/50 ring-1 ring-white/10">
-                      <img
-                        src={track.thumbnailUrl}
-                        alt=""
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
-                      {active && (
-                        <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-black/70 py-0.5 text-[8.5px] font-black uppercase tracking-wider text-fuchsia-200">
-                          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-fuchsia-400" />
-                          On Stage
-                        </span>
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-1.5">
-                        <p className="truncate text-[13px] font-bold leading-tight text-slate-50">
-                          {track.title}
-                        </p>
-                      </div>
-                      <p className="mt-0.5 truncate text-[11.5px] leading-tight text-slate-400">
-                        {track.artist}
-                      </p>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                        <Pill>{keyLabel}</Pill>
-                        {typeof track.bpm === 'number' && <Pill tone="cyan">{track.bpm} BPM</Pill>}
-                        {active && <Pill tone="emerald">Now Playing</Pill>}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-2 grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => playNow(track)}
-                      title={`Play ${track.artist} – ${track.title} now`}
-                      className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-fuchsia-500/90 via-violet-500/90 to-indigo-500/90 text-[11.5px] font-bold text-white shadow-[0_6px_18px_-8px_rgba(168,85,247,0.8)] ring-1 ring-white/10 transition hover:brightness-110 active:scale-[0.98]"
-                    >
-                      <Play className="h-3 w-3" fill="currentColor" />
-                      Play Now
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => queueTrack(track)}
-                      title={`Add ${track.artist} – ${track.title} to the queue`}
-                      className="flex h-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05] text-[11.5px] font-bold text-slate-200 transition hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white active:scale-[0.98]"
-                    >
-                      + Queue
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      <YouTubeLoaderSection />
+      <UpNextQueueSection />
+      <CuratedLibrarySection />
     </div>
   );
-}
+});
 
 export default QueuePanel;

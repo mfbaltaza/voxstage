@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import {
   Flag,
@@ -32,6 +32,8 @@ const HYPE_REACTIONS: {
   { emoji: '👏', label: 'Clap', color: '#34d399', icon: Sparkles },
 ];
 
+const RECORDING_MODES: RecordingMode[] = ['vocals', 'mix'];
+
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : `${n}`;
 }
@@ -48,35 +50,117 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-export function TransportBar() {
-  const currentTrack = useAppStore((s) => s.currentTrack);
-  const isPlaying = useAppStore((s) => s.isPlaying);
-  const durationSec = useAppStore((s) => s.durationSec);
-  const queueLength = useAppStore((s) => s.queue.length);
-  const requestPlayToggle = useAppStore((s) => s.requestPlayToggle);
-  const requestRestart = useAppStore((s) => s.requestRestart);
-  const playNextInQueue = useAppStore((s) => s.playNextInQueue);
-  const setResultsOpen = useAppStore((s) => s.setResultsOpen);
-  const requestSeek = useAppStore((s) => s.requestSeek);
-
+const MusicVolumeControl = memo(function MusicVolumeControl() {
   const musicVolume = useAppStore((s) => s.musicVolume);
-  const setMusicVolume = useAppStore((s) => s.setMusicVolume);
+  return (
+    <label className="flex items-center gap-1.5" title="Music volume">
+      <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#9A968E]" aria-hidden="true" />
+      <span className="hidden text-[11.5px] text-[#9A968E] xl:inline">Music</span>
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={1}
+        value={musicVolume}
+        onChange={(e) => useAppStore.getState().setMusicVolume(Number(e.target.value))}
+        aria-label="Music volume"
+        className="h-1.5 w-14 cursor-pointer accent-[#F5A623] lg:w-16 xl:w-24"
+      />
+      <span className="w-8 font-mono text-[11px] tabular-nums text-[#F2EFE9]">
+        {musicVolume}%
+      </span>
+    </label>
+  );
+});
+
+const VocalVolumeControl = memo(function VocalVolumeControl() {
   const vocalVolume = useAppStore((s) => s.vocalFx.vocalVolume);
-  const setVocalFx = useAppStore((s) => s.setVocalFx);
+  const vocalPct = Math.round(vocalVolume * 100);
+  return (
+    <label className="flex items-center gap-1.5" title="Vocal volume">
+      <Mic className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" aria-hidden="true" />
+      <span className="hidden text-[11.5px] text-[#9A968E] xl:inline">Vocal</span>
+      <input
+        type="range"
+        min={0}
+        max={150}
+        step={1}
+        value={vocalPct}
+        onChange={(e) =>
+          useAppStore.getState().setVocalFx({ vocalVolume: Number(e.target.value) / 100 }, false)
+        }
+        aria-label="Vocal volume"
+        className="h-1.5 w-14 cursor-pointer accent-[#F5A623] lg:w-16 xl:w-24"
+      />
+      <span className="w-9 font-mono text-[11px] tabular-nums text-[#F2EFE9]">
+        {vocalPct}%
+      </span>
+    </label>
+  );
+});
 
-  const triggerHype = useAppStore((s) => s.triggerHype);
+const HypeReactionButtons = memo(function HypeReactionButtons() {
+  return (
+    <div
+      className="flex items-center gap-1"
+      role="group"
+      aria-label="Send hype reaction (H for burst)"
+    >
+      {HYPE_REACTIONS.map((r) => {
+        const Icon = r.icon;
+        return (
+          <button
+            key={r.label}
+            type="button"
+            onClick={() => useAppStore.getState().triggerHype(r.emoji, r.label, r.color)}
+            title={`Send ${r.label} (H for burst)`}
+            aria-label={`Send ${r.label} hype`}
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-[#26262C] bg-[#1C1C21] text-[#9A968E] transition-colors hover:border-[#383842] hover:bg-[#24242B] hover:text-[#F2EFE9] active:scale-95"
+          >
+            <Icon className="h-3.5 w-3.5" style={{ color: r.color }} aria-hidden="true" />
+          </button>
+        );
+      })}
+    </div>
+  );
+});
 
+const RecordElapsedTimer = memo(function RecordElapsedTimer() {
+  const recordingStartTime = useAppStore((s) => s.recordingStartTime);
+  const spanRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    if (recordingStartTime == null) return;
+    const paint = () => {
+      const el = spanRef.current;
+      if (!el) return;
+      el.textContent = formatTime(Math.max(0, Math.floor((Date.now() - recordingStartTime) / 1000)));
+    };
+    paint();
+    const id = window.setInterval(paint, 500);
+    return () => window.clearInterval(id);
+  }, [recordingStartTime]);
+
+  const initialSec =
+    recordingStartTime != null
+      ? Math.max(0, Math.floor((Date.now() - recordingStartTime) / 1000))
+      : 0;
+
+  return (
+    <span ref={spanRef} className="font-mono text-[11px] tabular-nums">
+      {formatTime(initialSec)}
+    </span>
+  );
+});
+
+export const TransportBar = memo(function TransportBar() {
+  const hasTrack = useAppStore((s) => s.currentTrack !== null);
+  const isPlaying = useAppStore((s) => s.isPlaying);
+  const hasQueue = useAppStore((s) => s.queue.length > 0);
   const isRecording = useAppStore((s) => s.isRecording);
   const recordingMode = useAppStore((s) => s.recordingMode);
-  const recordingStartTime = useAppStore((s) => s.recordingStartTime);
-  const setRecordingMode = useAppStore((s) => s.setRecordingMode);
-  const setRecordingReviewOpen = useAppStore((s) => s.setRecordingReviewOpen);
-
-  const micReady = useAppStore((s) => s.micStatus === 'ready');
-  const micMuted = useAppStore((s) => s.micMuted);
 
   const mixSupported = recorderEngine.isMixSupported();
-  const hasTrack = currentTrack !== null;
 
   // Scrubber refs (updated in rAF, zero React re-renders)
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -98,20 +182,13 @@ export function TransportBar() {
   });
   const [scrubbing, setScrubbing] = useState(false);
 
-  const durationRef = useRef(durationSec);
-  durationRef.current = durationSec;
-  const micReadyRef = useRef(micReady);
-  micReadyRef.current = micReady;
-  const micMutedRef = useRef(micMuted);
-  micMutedRef.current = micMuted;
-
-  const getFractionFromClientX = (clientX: number): number => {
+  const getFractionFromClientX = useCallback((clientX: number): number => {
     const el = trackRef.current;
     if (!el) return 0;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0) return 0;
     return clamp01((clientX - rect.left) / rect.width);
-  };
+  }, []);
 
   useEffect(() => {
     let raf = 0;
@@ -129,8 +206,9 @@ export function TransportBar() {
     };
 
     const tick = () => {
+      const state = useAppStore.getState();
       const telemetryDur = telemetryBuffer.playbackDurationSec || 0;
-      const dur = durationRef.current > 0 ? durationRef.current : telemetryDur;
+      const dur = state.durationSec > 0 ? state.durationSec : telemetryDur;
       const drag = dragRef.current;
 
       if (drag.active) {
@@ -143,7 +221,7 @@ export function TransportBar() {
       }
 
       const latest = telemetryBuffer.latest;
-      const active = micReadyRef.current && !micMutedRef.current;
+      const active = state.micStatus === 'ready' && !state.micMuted;
       const rms = active ? Math.max(0, latest.rms) : 0;
       const db = rms > 0.00001 ? 20 * Math.log10(rms) : -90;
       const target = clamp01((db + 54) / 54);
@@ -177,72 +255,86 @@ export function TransportBar() {
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { active: true, fraction: getFractionFromClientX(e.clientX) };
-    setScrubbing(true);
-  };
+  const handlePointerDown = useCallback(
+    (e: PointerEvent<HTMLDivElement>) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragRef.current = { active: true, fraction: getFractionFromClientX(e.clientX) };
+      setScrubbing(true);
+    },
+    [getFractionFromClientX]
+  );
 
-  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current.active) return;
-    dragRef.current.fraction = getFractionFromClientX(e.clientX);
-  };
-
-  const finishScrub = (e: PointerEvent<HTMLDivElement>, commit: boolean) => {
-    if (!dragRef.current.active) return;
-    if (commit) {
+  const handlePointerMove = useCallback(
+    (e: PointerEvent<HTMLDivElement>) => {
+      if (!dragRef.current.active) return;
       dragRef.current.fraction = getFractionFromClientX(e.clientX);
-    }
-    const { fraction } = dragRef.current;
-    dragRef.current.active = false;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    setScrubbing(false);
-    if (commit) {
-      const dur =
-        durationRef.current > 0 ? durationRef.current : telemetryBuffer.playbackDurationSec || 0;
-      if (dur > 0) {
-        requestSeek(clamp01(fraction) * dur);
-      }
-    }
-  };
+    },
+    [getFractionFromClientX]
+  );
 
-  const nudgeSeek = (deltaSec: number, absoluteSec?: number) => {
+  const finishScrub = useCallback(
+    (e: PointerEvent<HTMLDivElement>, commit: boolean) => {
+      if (!dragRef.current.active) return;
+      if (commit) {
+        dragRef.current.fraction = getFractionFromClientX(e.clientX);
+      }
+      const { fraction } = dragRef.current;
+      dragRef.current.active = false;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+      setScrubbing(false);
+      if (commit) {
+        const state = useAppStore.getState();
+        const dur =
+          state.durationSec > 0 ? state.durationSec : telemetryBuffer.playbackDurationSec || 0;
+        if (dur > 0) {
+          state.requestSeek(clamp01(fraction) * dur);
+        }
+      }
+    },
+    [getFractionFromClientX]
+  );
+
+  const nudgeSeek = useCallback((deltaSec: number, absoluteSec?: number) => {
+    const state = useAppStore.getState();
     const dur =
-      durationRef.current > 0 ? durationRef.current : telemetryBuffer.playbackDurationSec || 0;
+      state.durationSec > 0 ? state.durationSec : telemetryBuffer.playbackDurationSec || 0;
     if (dur <= 0) return;
     const base = Math.max(0, Math.min(dur, telemetryBuffer.playbackTimeSec || 0));
     const next = absoluteSec !== undefined ? absoluteSec : base + deltaSec;
-    requestSeek(Math.max(0, Math.min(dur, next)));
-  };
+    state.requestSeek(Math.max(0, Math.min(dur, next)));
+  }, []);
 
-  const handleScrubberKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    switch (e.key) {
-      case 'ArrowLeft':
-      case 'ArrowDown':
-        e.preventDefault();
-        nudgeSeek(-5);
-        break;
-      case 'ArrowRight':
-      case 'ArrowUp':
-        e.preventDefault();
-        nudgeSeek(5);
-        break;
-      case 'Home':
-        e.preventDefault();
-        nudgeSeek(0, 0);
-        break;
-      case 'End':
-        e.preventDefault();
-        nudgeSeek(0, Number.MAX_SAFE_INTEGER);
-        break;
-      default:
-        break;
-    }
-  };
+  const handleScrubberKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLDivElement>) => {
+      switch (e.key) {
+        case 'ArrowLeft':
+        case 'ArrowDown':
+          e.preventDefault();
+          nudgeSeek(-5);
+          break;
+        case 'ArrowRight':
+        case 'ArrowUp':
+          e.preventDefault();
+          nudgeSeek(5);
+          break;
+        case 'Home':
+          e.preventDefault();
+          nudgeSeek(0, 0);
+          break;
+        case 'End':
+          e.preventDefault();
+          nudgeSeek(0, Number.MAX_SAFE_INTEGER);
+          break;
+        default:
+          break;
+      }
+    },
+    [nudgeSeek]
+  );
 
   const [recordError, setRecordError] = useState<string | null>(null);
   const recordErrorTimerRef = useRef<number | null>(null);
@@ -255,7 +347,7 @@ export function TransportBar() {
     };
   }, []);
 
-  const showRecordError = (message: string) => {
+  const showRecordError = useCallback((message: string) => {
     setRecordError(message);
     if (recordErrorTimerRef.current !== null) {
       window.clearTimeout(recordErrorTimerRef.current);
@@ -264,26 +356,30 @@ export function TransportBar() {
       setRecordError(null);
       recordErrorTimerRef.current = null;
     }, 6000);
-  };
+  }, []);
 
-  const dismissRecordError = () => {
+  const dismissRecordError = useCallback(() => {
     if (recordErrorTimerRef.current !== null) {
       window.clearTimeout(recordErrorTimerRef.current);
       recordErrorTimerRef.current = null;
     }
     setRecordError(null);
-  };
+  }, []);
 
-  const handleRecordClick = async () => {
+  const handleRecordClick = useCallback(async () => {
     try {
-      if (isRecording) {
+      const state = useAppStore.getState();
+      if (state.isRecording) {
         const recording = await recorderEngine.stop();
         if (recording) {
-          setRecordingReviewOpen(true);
+          useAppStore.getState().setRecordingReviewOpen(true);
         }
       } else {
         dismissRecordError();
-        await recorderEngine.start(recordingMode, currentTrack?.title ?? 'Untitled performance');
+        await recorderEngine.start(
+          state.recordingMode,
+          state.currentTrack?.title ?? 'Untitled performance'
+        );
       }
     } catch (err) {
       console.error('[VOXSTAGE] Recording toggle failed:', err);
@@ -293,21 +389,7 @@ export function TransportBar() {
           : 'Recording could not start. Check your microphone and try again.'
       );
     }
-  };
-
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!isRecording) return;
-    setNow(Date.now());
-    const id = window.setInterval(() => setNow(Date.now()), 500);
-    return () => window.clearInterval(id);
-  }, [isRecording]);
-  const recordElapsed =
-    isRecording && recordingStartTime != null
-      ? Math.max(0, Math.floor((now - recordingStartTime) / 1000))
-      : 0;
-
-  const vocalPct = Math.round(vocalVolume * 100);
+  }, [dismissRecordError, showRecordError]);
 
   return (
     <footer className="relative z-30 shrink-0 bg-[#141417]">
@@ -383,7 +465,7 @@ export function TransportBar() {
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            onClick={requestRestart}
+            onClick={() => useAppStore.getState().requestRestart()}
             disabled={!hasTrack}
             title="Restart song"
             aria-label="Restart song"
@@ -394,7 +476,7 @@ export function TransportBar() {
 
           <button
             type="button"
-            onClick={requestPlayToggle}
+            onClick={() => useAppStore.getState().requestPlayToggle()}
             disabled={!hasTrack}
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
             aria-label={isPlaying ? 'Pause' : 'Play'}
@@ -409,9 +491,9 @@ export function TransportBar() {
 
           <button
             type="button"
-            onClick={playNextInQueue}
-            disabled={queueLength === 0}
-            title={queueLength === 0 ? 'Queue is empty' : 'Skip to next in queue'}
+            onClick={() => useAppStore.getState().playNextInQueue()}
+            disabled={!hasQueue}
+            title={!hasQueue ? 'Queue is empty' : 'Skip to next in queue'}
             aria-label="Skip to next in queue"
             className="flex h-8 w-8 items-center justify-center rounded-md border border-[#26262C] bg-[#1C1C21] text-[#9A968E] transition-colors hover:border-[#383842] hover:bg-[#24242B] hover:text-[#F2EFE9] disabled:cursor-not-allowed disabled:opacity-35"
           >
@@ -420,7 +502,7 @@ export function TransportBar() {
 
           <button
             type="button"
-            onClick={() => setResultsOpen(true)}
+            onClick={() => useAppStore.getState().setResultsOpen(true)}
             disabled={!hasTrack}
             title="Finish song and view results"
             aria-label="Finish song and view results"
@@ -445,41 +527,8 @@ export function TransportBar() {
 
         {/* Center: Mixer + Mic VU */}
         <div className="flex min-w-0 shrink items-center justify-center gap-2.5 xl:gap-4">
-          <label className="flex items-center gap-1.5" title="Music volume">
-            <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#9A968E]" aria-hidden="true" />
-            <span className="hidden text-[11.5px] text-[#9A968E] xl:inline">Music</span>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={musicVolume}
-              onChange={(e) => setMusicVolume(Number(e.target.value))}
-              aria-label="Music volume"
-              className="h-1.5 w-14 cursor-pointer accent-[#F5A623] lg:w-16 xl:w-24"
-            />
-            <span className="w-8 font-mono text-[11px] tabular-nums text-[#F2EFE9]">
-              {musicVolume}%
-            </span>
-          </label>
-
-          <label className="flex items-center gap-1.5" title="Vocal volume">
-            <Mic className="h-3.5 w-3.5 shrink-0 text-[#F5A623]" aria-hidden="true" />
-            <span className="hidden text-[11.5px] text-[#9A968E] xl:inline">Vocal</span>
-            <input
-              type="range"
-              min={0}
-              max={150}
-              step={1}
-              value={vocalPct}
-              onChange={(e) => setVocalFx({ vocalVolume: Number(e.target.value) / 100 }, false)}
-              aria-label="Vocal volume"
-              className="h-1.5 w-14 cursor-pointer accent-[#F5A623] lg:w-16 xl:w-24"
-            />
-            <span className="w-9 font-mono text-[11px] tabular-nums text-[#F2EFE9]">
-              {vocalPct}%
-            </span>
-          </label>
+          <MusicVolumeControl />
+          <VocalVolumeControl />
 
           <div className="hidden items-center gap-2 xl:flex" title="Live microphone level">
             <span className="flex items-center gap-1.5 text-[11.5px] text-[#9A968E]">
@@ -505,27 +554,7 @@ export function TransportBar() {
 
         {/* Right: Hype reactions + Record cluster */}
         <div className="flex shrink-0 items-center gap-2">
-          <div
-            className="flex items-center gap-1"
-            role="group"
-            aria-label="Send hype reaction (H for burst)"
-          >
-            {HYPE_REACTIONS.map((r) => {
-              const Icon = r.icon;
-              return (
-                <button
-                  key={r.label}
-                  type="button"
-                  onClick={() => triggerHype(r.emoji, r.label, r.color)}
-                  title={`Send ${r.label} (H for burst)`}
-                  aria-label={`Send ${r.label} hype`}
-                  className="flex h-7 w-7 items-center justify-center rounded-md border border-[#26262C] bg-[#1C1C21] text-[#9A968E] transition-colors hover:border-[#383842] hover:bg-[#24242B] hover:text-[#F2EFE9] active:scale-95"
-                >
-                  <Icon className="h-3.5 w-3.5" style={{ color: r.color }} aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
+          <HypeReactionButtons />
 
           <div className="h-5 w-px bg-[#26262C]" aria-hidden="true" />
 
@@ -536,13 +565,13 @@ export function TransportBar() {
                 role="group"
                 aria-label="Recording mode"
               >
-                {(['vocals', 'mix'] as RecordingMode[]).map((mode) => {
+                {RECORDING_MODES.map((mode) => {
                   const active = recordingMode === mode;
                   return (
                     <button
                       key={mode}
                       type="button"
-                      onClick={() => setRecordingMode(mode)}
+                      onClick={() => useAppStore.getState().setRecordingMode(mode)}
                       disabled={isRecording}
                       title={
                         isRecording
@@ -580,9 +609,7 @@ export function TransportBar() {
                 <>
                   <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" />
                   <span>Stop</span>
-                  <span className="font-mono text-[11px] tabular-nums">
-                    {formatTime(recordElapsed)}
-                  </span>
+                  <RecordElapsedTimer />
                 </>
               ) : (
                 <>
@@ -596,6 +623,6 @@ export function TransportBar() {
       </div>
     </footer>
   );
-}
+});
 
 export default TransportBar;
