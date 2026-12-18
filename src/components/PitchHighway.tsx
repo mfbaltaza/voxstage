@@ -85,8 +85,9 @@ function formatHz(hz: number): string {
 export function PitchHighway({ className = '' }: PitchHighwayProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  // The only reactive subscription: toggles the idle "connect mic" overlay.
+  // Reactive subscriptions: toggle idle "connect mic" strip & open audio check.
   const micStatus = useAppStore((s) => s.micStatus);
+  const setAudioCheckOpen = useAppStore((s) => s.setAudioCheckOpen);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -173,7 +174,7 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
         lastArrivalWall = now;
       }
 
-      if (width < 120 || height < 80) return;
+      if (width < 120 || height < 44) return;
 
       const st = useAppStore.getState();
       const { keyRoot, scale, autotuneEnabled } = st.vocalFx;
@@ -207,10 +208,11 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
       // 3. Geometry
       // =====================================================================
       const compact = width < 480;
-      const railW = compact ? 40 : 52;
-      const spectrumH = clamp(height * 0.075, 16, 26);
-      const plotTop = 14;
-      const plotBottom = Math.max(plotTop + 40, height - spectrumH - 12);
+      const shortStrip = height < 92;
+      const railW = compact ? 38 : 48;
+      const spectrumH = shortStrip ? 0 : clamp(height * 0.14, 12, 18);
+      const plotTop = shortStrip ? 6 : 8;
+      const plotBottom = Math.max(plotTop + 28, height - spectrumH - (shortStrip ? 6 : 8));
       const plotH = plotBottom - plotTop;
       const laneH = plotH / RANGE_SEMITONES;
       const lowMidi = centerMidi - RANGE_SEMITONES / 2;
@@ -292,9 +294,9 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
         if (y >= plotTop - 1 && y <= plotBottom + 1) {
           if (isRoot) {
             ctx.strokeStyle = rootGrad;
-            ctx.lineWidth = 1.6;
-            ctx.shadowColor = 'rgba(145, 70, 255, 0.85)';
-            ctx.shadowBlur = 8;
+            ctx.lineWidth = 1.4;
+            ctx.shadowColor = 'rgba(245, 166, 35, 0.45)';
+            ctx.shadowBlur = 6;
           } else if (inScale) {
             ctx.strokeStyle = laneGrad;
             ctx.lineWidth = 1;
@@ -397,28 +399,27 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
       ctx.lineWidth = 1;
       ctx.stroke(rawPath);
 
-      // Autotuned target trace: glowing neon violet-to-magenta ribbon
+      // Autotuned target trace: warm studio amber ribbon
       if (autotuneEnabled) {
         const tgtMain = ctx.createLinearGradient(railW, 0, playheadX, 0);
-        tgtMain.addColorStop(0, 'rgba(255, 46, 147, 0.14)');
-        tgtMain.addColorStop(0.45, 'rgba(192, 38, 211, 0.74)');
-        tgtMain.addColorStop(0.8, 'rgba(168, 85, 247, 0.96)');
-        tgtMain.addColorStop(1, 'rgba(240, 171, 252, 1)');
+        tgtMain.addColorStop(0, 'rgba(245, 166, 35, 0.14)');
+        tgtMain.addColorStop(0.55, 'rgba(245, 166, 35, 0.78)');
+        tgtMain.addColorStop(1, 'rgba(253, 230, 138, 0.98)');
         const tgtSoft = ctx.createLinearGradient(railW, 0, playheadX, 0);
-        tgtSoft.addColorStop(0, 'rgba(255, 46, 147, 0)');
-        tgtSoft.addColorStop(1, 'rgba(192, 38, 211, 0.24)');
+        tgtSoft.addColorStop(0, 'rgba(245, 166, 35, 0)');
+        tgtSoft.addColorStop(1, 'rgba(245, 166, 35, 0.22)');
 
         ctx.strokeStyle = tgtSoft;
-        ctx.lineWidth = 11;
+        ctx.lineWidth = 9;
         ctx.stroke(targetPath);
         ctx.strokeStyle = tgtMain;
-        ctx.lineWidth = 3.2;
-        ctx.shadowColor = 'rgba(217, 70, 239, 0.95)';
-        ctx.shadowBlur = 16;
+        ctx.lineWidth = 2.8;
+        ctx.shadowColor = 'rgba(245, 166, 35, 0.7)';
+        ctx.shadowBlur = 12;
         ctx.stroke(targetPath);
         ctx.shadowBlur = 0;
-        ctx.strokeStyle = 'rgba(253, 230, 255, 0.75)';
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = 'rgba(254, 243, 199, 0.72)';
+        ctx.lineWidth = 1;
         ctx.stroke(targetPath);
       }
 
@@ -455,15 +456,15 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
 
       // Vertical playhead line
       const phGrad = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
-      phGrad.addColorStop(0, 'rgba(34, 211, 238, 0)');
-      phGrad.addColorStop(0.12, 'rgba(34, 211, 238, 0.75)');
-      phGrad.addColorStop(0.5, 'rgba(145, 70, 255, 0.85)');
-      phGrad.addColorStop(0.88, 'rgba(255, 46, 147, 0.75)');
-      phGrad.addColorStop(1, 'rgba(255, 46, 147, 0)');
+      phGrad.addColorStop(0, 'rgba(245, 166, 35, 0)');
+      phGrad.addColorStop(0.15, 'rgba(245, 166, 35, 0.75)');
+      phGrad.addColorStop(0.5, 'rgba(253, 230, 138, 0.9)');
+      phGrad.addColorStop(0.85, 'rgba(52, 211, 153, 0.75)');
+      phGrad.addColorStop(1, 'rgba(52, 211, 153, 0)');
       ctx.strokeStyle = phGrad;
-      ctx.lineWidth = 2;
-      ctx.shadowColor = 'rgba(145, 70, 255, 0.9)';
-      ctx.shadowBlur = 12;
+      ctx.lineWidth = 1.75;
+      ctx.shadowColor = 'rgba(245, 166, 35, 0.55)';
+      ctx.shadowBlur = 8;
       ctx.beginPath();
       ctx.moveTo(playheadX, plotTop);
       ctx.lineTo(playheadX, plotBottom);
@@ -476,10 +477,10 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
 
       if (liveVoiced && autotuneEnabled) {
         ctx.beginPath();
-        ctx.arc(playheadX, snapY, 5, 0, Math.PI * 2);
-        ctx.fillStyle = '#f0abfc';
-        ctx.shadowColor = 'rgba(217, 70, 239, 0.95)';
-        ctx.shadowBlur = 14;
+        ctx.arc(playheadX, snapY, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#fde68a';
+        ctx.shadowColor = 'rgba(245, 166, 35, 0.85)';
+        ctx.shadowBlur = 10;
         ctx.fill();
         ctx.shadowBlur = 0;
       }
@@ -524,55 +525,57 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
       }
 
       // Playhead cap
-      ctx.fillStyle = '#c4b5fd';
+      ctx.fillStyle = '#f5a623';
       ctx.beginPath();
-      ctx.moveTo(playheadX - 5.5, plotTop - 9);
-      ctx.lineTo(playheadX + 5.5, plotTop - 9);
-      ctx.lineTo(playheadX, plotTop - 1.5);
+      ctx.moveTo(playheadX - 4.5, plotTop - 6);
+      ctx.lineTo(playheadX + 4.5, plotTop - 6);
+      ctx.lineTo(playheadX, plotTop - 1);
       ctx.closePath();
       ctx.fill();
 
       ctx.restore(); // end plot clip
 
       // ----- Reactive spectrum bars along the bottom edge -----
-      const barsBottom = height - 8;
-      const barsMaxH = Math.max(6, spectrumH - 4);
-      const padX = 14;
-      const usableW = Math.max(10, width - padX * 2);
-      const nBars = Math.min(buf.spectrum.length, spectrumSmooth.length);
-      const step = usableW / Math.max(1, nBars);
-      const barW = Math.max(1.2, step * 0.62);
-      const specActive = buf.isPlaying || micReady;
-      const specGrad = ctx.createLinearGradient(padX, 0, width - padX, 0);
-      specGrad.addColorStop(0, 'rgba(34, 211, 238, 0.88)');
-      specGrad.addColorStop(0.5, 'rgba(145, 70, 255, 0.92)');
-      specGrad.addColorStop(1, 'rgba(255, 46, 147, 0.88)');
-      ctx.fillStyle = specGrad;
-      for (let i = 0; i < nBars; i += 1) {
-        const raw = specActive ? clamp(buf.spectrum[i] / 255, 0, 1) : 0;
-        const target = clamp(Math.pow(raw, 0.88) * 1.12, 0, 1);
-        const cur = spectrumSmooth[i] + (target - spectrumSmooth[i]) * Math.min(1, dt * 16);
-        spectrumSmooth[i] = cur;
-        const h = 1.5 + cur * barsMaxH;
-        const x = padX + i * step + (step - barW) / 2;
-        ctx.globalAlpha = 0.26 + cur * 0.64;
-        roundRectPath(ctx, x, barsBottom - h, barW, h, Math.min(barW / 2, 2));
-        ctx.fill();
+      if (spectrumH > 0) {
+        const barsBottom = height - 6;
+        const barsMaxH = Math.max(4, spectrumH - 3);
+        const padX = 12;
+        const usableW = Math.max(10, width - padX * 2);
+        const nBars = Math.min(buf.spectrum.length, spectrumSmooth.length);
+        const step = usableW / Math.max(1, nBars);
+        const barW = Math.max(1.2, step * 0.62);
+        const specActive = buf.isPlaying || micReady;
+        const specGrad = ctx.createLinearGradient(padX, 0, width - padX, 0);
+        specGrad.addColorStop(0, 'rgba(56, 189, 248, 0.72)');
+        specGrad.addColorStop(0.5, 'rgba(245, 166, 35, 0.85)');
+        specGrad.addColorStop(1, 'rgba(52, 211, 153, 0.78)');
+        ctx.fillStyle = specGrad;
+        for (let i = 0; i < nBars; i += 1) {
+          const raw = specActive ? clamp(buf.spectrum[i] / 255, 0, 1) : 0;
+          const target = clamp(Math.pow(raw, 0.88) * 1.12, 0, 1);
+          const cur = spectrumSmooth[i] + (target - spectrumSmooth[i]) * Math.min(1, dt * 16);
+          spectrumSmooth[i] = cur;
+          const h = 1.5 + cur * barsMaxH;
+          const x = padX + i * step + (step - barW) / 2;
+          ctx.globalAlpha = 0.24 + cur * 0.62;
+          roundRectPath(ctx, x, barsBottom - h, barW, h, Math.min(barW / 2, 2));
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
       }
-      ctx.globalAlpha = 1;
 
       // ----- Left note rail (drawn over ribbon tails for legibility) -----
-      const railGrad = ctx.createLinearGradient(0, 0, railW + 14, 0);
-      railGrad.addColorStop(0, 'rgba(6, 7, 18, 0.97)');
-      railGrad.addColorStop(0.7, 'rgba(6, 7, 18, 0.84)');
-      railGrad.addColorStop(1, 'rgba(6, 7, 18, 0)');
+      const railGrad = ctx.createLinearGradient(0, 0, railW + 12, 0);
+      railGrad.addColorStop(0, 'rgba(14, 14, 18, 0.98)');
+      railGrad.addColorStop(0.75, 'rgba(14, 14, 18, 0.86)');
+      railGrad.addColorStop(1, 'rgba(14, 14, 18, 0)');
       ctx.fillStyle = railGrad;
-      ctx.fillRect(0, 0, railW + 14, plotBottom + 4);
+      ctx.fillRect(0, 0, railW + 12, plotBottom + 4);
 
       const railLine = ctx.createLinearGradient(0, plotTop, 0, plotBottom);
       railLine.addColorStop(0, 'rgba(148, 163, 184, 0)');
-      railLine.addColorStop(0.15, 'rgba(167, 139, 250, 0.38)');
-      railLine.addColorStop(0.85, 'rgba(34, 211, 238, 0.3)');
+      railLine.addColorStop(0.15, 'rgba(245, 166, 35, 0.3)');
+      railLine.addColorStop(0.85, 'rgba(56, 189, 248, 0.22)');
       railLine.addColorStop(1, 'rgba(148, 163, 184, 0)');
       ctx.strokeStyle = railLine;
       ctx.lineWidth = 1;
@@ -606,15 +609,15 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
           if (Math.abs(drawnLabelYs[i] - label.y) < minGap) return;
         }
         drawnLabelYs.push(label.y);
-        ctx.fillStyle = isRoot ? '#ede9fe' : 'rgba(203, 213, 225, 0.68)';
+        ctx.fillStyle = isRoot ? '#F5A623' : 'rgba(242, 239, 233, 0.62)';
         if (isRoot) {
-          ctx.shadowColor = 'rgba(145, 70, 255, 0.85)';
-          ctx.shadowBlur = 8;
+          ctx.shadowColor = 'rgba(245, 166, 35, 0.45)';
+          ctx.shadowBlur = 6;
         }
         ctx.fillText(midiToNoteName(label.midi), railW - 10, label.y + 0.5);
         ctx.shadowBlur = 0;
         if (isRoot) {
-          ctx.fillStyle = '#c4b5fd';
+          ctx.fillStyle = '#F5A623';
           ctx.fillRect(railW - 6, label.y - 1, 4, 2);
         }
       };
@@ -744,29 +747,33 @@ export function PitchHighway({ className = '' }: PitchHighwayProps) {
       />
 
       {notReady && (
-        <div className="absolute inset-0 flex items-center justify-center p-4">
-          <div className="flex max-w-sm flex-col items-center gap-2.5 rounded-xl border border-[#26262C] bg-[#141417]/95 px-6 py-5 text-center">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#26262C] bg-[#1C1C21] text-[#F5A623]">
+        <div className="absolute inset-0 flex items-center justify-center px-3">
+          <div className="flex items-center gap-3 rounded-lg border border-[#26262C] bg-[#141417]/95 px-3.5 py-2 shadow-lg backdrop-blur-sm">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#26262C] bg-[#1C1C21] text-[#F5A623]">
               {micStatus === 'connecting' ? (
-                <LoaderCircle className="h-4.5 w-4.5 animate-spin" />
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               ) : micStatus === 'error' ? (
-                <MicOff className="h-4.5 w-4.5 text-[#E5484D]" />
+                <MicOff className="h-3.5 w-3.5 text-[#E5484D]" aria-hidden="true" />
               ) : (
-                <Mic className="h-4.5 w-4.5" />
+                <Mic className="h-3.5 w-3.5" aria-hidden="true" />
               )}
             </div>
-            <div>
-              <p className="font-display text-[15px] font-bold tracking-tight text-[#F2EFE9]">
-                Connect your microphone
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-[#9A968E]">
+            <div className="min-w-0">
+              <p className="text-[12.5px] font-semibold leading-tight text-[#F2EFE9]">
                 {micStatus === 'connecting'
-                  ? 'Requesting microphone access…'
+                  ? 'Requesting microphone…'
                   : micStatus === 'error'
-                    ? 'Microphone unavailable. Check browser permissions or choose another input device.'
-                    : 'Your live pitch trace and tuned target line will appear here as you sing.'}
+                    ? 'Microphone unavailable'
+                    : 'Connect microphone for live pitch trace & autotune'}
               </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setAudioCheckOpen(true)}
+              className="shrink-0 rounded-md bg-[#F5A623] px-2.5 py-1 text-[11.5px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-95"
+            >
+              Audio check
+            </button>
           </div>
         </div>
       )}

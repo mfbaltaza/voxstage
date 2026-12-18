@@ -794,7 +794,7 @@ export function VocalStudioPanel() {
                         console.error('[VOXSTAGE] Failed to start tab key detector:', err);
                       });
                     }}
-                    className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 via-violet-500 to-fuchsia-500 px-3 py-2 text-[11.5px] font-black tracking-wide text-white shadow-[0_10px_24px_rgba(139,92,246,0.35)] ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.99]"
+                    className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-[#F5A623] px-3 py-2 text-[12px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-[0.99]"
                   >
                     <Radio className="h-3.5 w-3.5" />
                     Auto-Detect Key

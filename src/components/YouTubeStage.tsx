@@ -122,11 +122,10 @@ export function YouTubeStage() {
   const seekRequestSec = useAppStore((s) => s.seekRequestSec);
   const playToggleSeq = useAppStore((s) => s.playToggleSeq);
   const restartSeq = useAppStore((s) => s.restartSeq);
-  const stageLayout = useAppStore((s) => s.stageLayout);
   const resultsOpen = useAppStore((s) => s.resultsOpen);
 
   const setPlayerError = useAppStore((s) => s.setPlayerError);
-  const setRightRailTab = useAppStore((s) => s.setRightRailTab);
+  const openDrawerTab = useAppStore((s) => s.openDrawerTab);
   const requestPlayToggle = useAppStore((s) => s.requestPlayToggle);
 
   /** React-managed wrapper; the YouTube iframe lives inside a node we create imperatively. */
@@ -648,40 +647,10 @@ export function YouTubeStage() {
   };
 
   /* ------------------------------------------------------------------ */
-  /*  Render                                                              */
+  /*  Render — pure 16:9 hero stage, zero lower-third overlays           */
   /* ------------------------------------------------------------------ */
 
-  const isBackdrop = stageLayout === 'backdrop';
-  const isPip = stageLayout === 'pip';
-  const compact = isPip;
-
   const showError = Boolean(playerError);
-
-  /*
-   * Layering strategy
-   * -----------------
-   *   video (auto) < backdrop wash (z-1) < highway (z-10)
-   *   < play button (z-25) < HUD (z-30) < error overlay (z-35) < hype (z-40)
-   *
-   * Geometry (kept in sync with App.tsx):
-   * - theater: top 76px, height clamp(200px, 34%, 300px); pitch highway starts right below.
-   * - pip: 300x200 docked top-right (comfortably above YouTube's 200x200 minimum).
-   * - backdrop: full-bleed behind the stage overlays.
-   */
-  const rootClass = 'pointer-events-none absolute inset-0 overflow-hidden';
-
-  const positionerClass = isBackdrop
-    ? 'pointer-events-none absolute inset-0'
-    : isPip
-      ? 'pointer-events-none absolute right-3 top-[86px] z-[25] sm:right-4'
-      : 'pointer-events-none absolute inset-x-0 top-[76px] flex h-[clamp(200px,34%,300px)] justify-center px-3';
-
-  const frameClass = isBackdrop
-    ? 'pointer-events-none absolute inset-0 min-h-[200px] min-w-[200px] overflow-hidden bg-black'
-    : isPip
-      ? 'pointer-events-auto relative block h-[200px] w-[300px] min-w-[240px] overflow-hidden rounded-2xl bg-black ring-1 ring-white/15 shadow-[0_20px_60px_-12px_rgba(0,0,0,0.85),0_0_0_1px_rgba(145,70,255,0.25)]'
-      : 'pointer-events-auto relative aspect-video h-full min-h-[200px] w-auto min-w-[240px] max-w-full overflow-hidden rounded-2xl bg-black ring-1 ring-white/10 shadow-[0_24px_80px_-24px_rgba(145,70,255,0.65),0_10px_40px_rgba(0,0,0,0.55)]';
-
   const showLoading = !playerReady && !playerError;
   const showIdle = !currentTrack && !playerError;
   const showPaused =
@@ -694,213 +663,158 @@ export function YouTubeStage() {
   const showCuedPoster = showPaused && playerState === PLAYER_STATE.CUED;
 
   return (
-    <div className={rootClass} data-stage-layout={stageLayout}>
-      <div className={positionerClass}>
-        {/* YouTube IFrame mount — always rendered, never display:none, >= 200x200 */}
-        <div className={frameClass} data-stage-frame="">
-          <div
-            ref={wrapperRef}
-            className="absolute inset-0 h-full w-full bg-black [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:h-full [&>iframe]:w-full [&>iframe]:border-0"
-          />
+    <div
+      className="stage-video-frame relative min-h-[200px] min-w-[200px] overflow-hidden rounded-xl bg-black ring-1 ring-white/[0.08] shadow-[0_24px_64px_-20px_rgba(0,0,0,0.85)]"
+      data-stage-frame=""
+    >
+      {/* YouTube IFrame mount — always rendered, never display:none, >= 200x200 */}
+      <div
+        ref={wrapperRef}
+        className="absolute inset-0 h-full w-full bg-black [&>iframe]:absolute [&>iframe]:inset-0 [&>iframe]:h-full [&>iframe]:w-full [&>iframe]:border-0"
+      />
 
-          {/* Cued poster: a clean, on-brand cover instead of YouTube's baked-in cued overlay */}
+      {/* Cued poster: clean studio cover before playback starts */}
+      {showCuedPoster && currentTrack && (
+        <div className="pointer-events-none absolute inset-0 z-[1] overflow-hidden bg-[#0C0C0E]">
+          {currentTrack.thumbnailUrl && (
+            <img
+              src={currentTrack.thumbnailUrl}
+              alt=""
+              draggable={false}
+              className="h-full w-full scale-[1.03] object-cover opacity-55"
+            />
+          )}
+          <div className="absolute inset-0 bg-[radial-gradient(95%_90%_at_50%_40%,rgba(12,12,14,0.22)_0%,rgba(12,12,14,0.72)_68%,rgba(12,12,14,0.92)_100%)]" />
+        </div>
+      )}
+
+      {/* Soft scrim while paused mid-song */}
+      {showPaused && !showCuedPoster && (
+        <div className="pointer-events-none absolute inset-0 z-[1] bg-[#0C0C0E]/35" />
+      )}
+
+      {/* Loading */}
+      {showLoading && (
+        <div className="pointer-events-none absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2.5 bg-[#0C0C0E] text-center">
+          <LoaderCircle className="h-6 w-6 animate-spin text-[#F5A623]" aria-hidden="true" />
+          <p className="text-[12.5px] font-medium tracking-wide text-[#9A968E]">
+            Warming up the stage…
+          </p>
+        </div>
+      )}
+
+      {/* Idle — no song loaded yet */}
+      {showIdle && (
+        <div className="pointer-events-auto absolute inset-0 z-[3] flex flex-col items-center justify-center gap-3.5 bg-[#0C0C0E] p-6 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#F5A623]/30 bg-[#F5A623]/12 text-[#F5A623]">
+            <Music2 className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <div>
+            <p className="font-display text-xl font-bold tracking-tight text-[#F2EFE9]">
+              The stage is open
+            </p>
+            <p className="mx-auto mt-1 max-w-sm text-[13px] leading-relaxed text-[#9A968E]">
+              Pick a song from the curated karaoke library or paste any YouTube karaoke link to
+              start singing.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openDrawerTab('queue')}
+            title="Open the Song Queue & Curated Karaoke Library (Q)"
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#F5A623] px-4 py-2 text-[13px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-[0.98]"
+          >
+            <ListMusic className="h-4 w-4" aria-hidden="true" />
+            Choose a Song
+          </button>
+        </div>
+      )}
+
+      {/* Paused / cued — centered play affordance (never shown during playback) */}
+      {showPaused && (
+        <div className="pointer-events-none absolute left-1/2 top-[44%] z-[25] flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-3">
+          <button
+            type="button"
+            onClick={requestPlayToggle}
+            title="Play song (Space)"
+            aria-label="Play song"
+            className="pointer-events-auto flex h-16 w-16 items-center justify-center rounded-full border border-[#FDE68A]/35 bg-[#F5A623] text-[#0C0C0E] shadow-[0_16px_44px_-8px_rgba(245,166,35,0.6)] transition-transform hover:scale-105 hover:bg-[#f7b546] active:scale-95"
+          >
+            <Play className="ml-1 h-7 w-7" fill="currentColor" aria-hidden="true" />
+          </button>
           {showCuedPoster && currentTrack && (
-            <div className="pointer-events-none absolute inset-0 z-[1] overflow-hidden bg-[radial-gradient(120%_100%_at_50%_0%,#241452_0%,#0a0a1c_70%)]">
-              {currentTrack.thumbnailUrl && (
-                <img
-                  src={currentTrack.thumbnailUrl}
-                  alt=""
-                  draggable={false}
-                  className="h-full w-full scale-105 object-cover opacity-75"
-                />
-              )}
-              <div className="absolute inset-0 bg-[radial-gradient(105%_100%_at_50%_30%,rgba(7,8,18,0.18)_0%,rgba(7,8,18,0.62)_62%,rgba(5,4,14,0.9)_100%)]" />
-            </div>
-          )}
-          {/* Soft scrim while paused mid-song (keeps the live frame visible, nudges focus to play) */}
-          {showPaused && !showCuedPoster && (
-            <div className="pointer-events-none absolute inset-0 z-[1] bg-[#05040e]/35" />
-          )}
-
-          {/* Loading */}
-          {showLoading && (
-            <div className="pointer-events-none absolute inset-0 z-[2] flex flex-col items-center justify-center gap-2 bg-[radial-gradient(120%_100%_at_50%_0%,#1a1040_0%,#070812_70%)] text-center">
-              <LoaderCircle className="h-6 w-6 animate-spin text-fuchsia-300" />
-              {!compact && (
-                <p className="text-[11.5px] font-semibold tracking-wide text-slate-300">
-                  Warming up the stage…
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Idle — no song loaded yet */}
-          {showIdle && (
-            <div
-              className={`pointer-events-auto absolute inset-0 z-[3] flex flex-col items-center justify-center bg-[radial-gradient(120%_100%_at_50%_0%,rgba(64,32,140,0.85)_0%,rgba(9,10,23,0.96)_62%,#05050e_100%)] text-center ${
-                compact ? 'gap-1.5 p-3' : 'gap-3 p-6'
-              }`}
-            >
-              <div
-                className={`flex items-center justify-center rounded-2xl bg-gradient-to-br from-fuchsia-500 via-violet-500 to-cyan-400 text-white shadow-[0_0_28px_rgba(168,85,247,0.55)] ${
-                  compact ? 'h-8 w-8' : 'h-12 w-12'
-                }`}
-              >
-                <Music2 className={compact ? 'h-4 w-4' : 'h-6 w-6'} />
-              </div>
-              <div>
-                <p
-                  className={`font-black tracking-tight text-white ${
-                    compact ? 'text-[12.5px]' : 'text-lg sm:text-xl'
-                  }`}
-                >
-                  The stage is open
-                </p>
-                {!compact && (
-                  <p className="mx-auto mt-1 max-w-sm text-[12px] leading-relaxed text-slate-400">
-                    Pick a song from the curated karaoke library or paste any YouTube karaoke link
-                    to start singing.
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setRightRailTab('queue')}
-                title="Open the Song Loader & Curated Karaoke Library"
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-fuchsia-500 via-violet-500 to-indigo-500 font-bold text-white shadow-[0_8px_24px_-6px_rgba(168,85,247,0.8)] ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.97] ${
-                  compact ? 'px-2.5 py-1 text-[10.5px]' : 'px-4 py-2 text-[12.5px]'
-                }`}
-              >
-                <ListMusic className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-                Choose a Song
-              </button>
-            </div>
-          )}
-
-          {/* Paused / cued — floating play affordance */}
-          {showPaused && (
-            <div className="pointer-events-none absolute left-1/2 top-[25%] z-[25] -translate-x-1/2 -translate-y-1/2">
-              <span
-                className="pointer-events-none absolute left-1/2 top-1/2 h-[170%] w-[170%] -translate-x-1/2 -translate-y-1/2 rounded-full bg-fuchsia-500/40 blur-2xl"
-                aria-hidden="true"
-              />
-              <button
-                type="button"
-                onClick={requestPlayToggle}
-                title="Play song (Space)"
-                aria-label="Play song"
-                className={`relative pointer-events-auto flex items-center justify-center rounded-full border border-white/30 bg-gradient-to-br from-fuchsia-500 via-violet-500 to-indigo-500 text-white shadow-[0_16px_44px_-6px_rgba(168,85,247,0.95)] ring-4 ring-white/15 transition hover:scale-105 hover:brightness-110 focus-visible:outline-none focus-visible:ring-fuchsia-200/70 active:scale-95 ${
-                  compact ? 'h-12 w-12' : 'h-14 w-14 sm:h-16 sm:w-16'
-                }`}
-              >
-                <Play
-                  className={compact ? 'ml-0.5 h-5 w-5' : 'ml-1 h-6 w-6 sm:h-7 sm:w-7'}
-                  fill="currentColor"
-                />
-              </button>
-            </div>
-          )}
-
-          {/* Error overlay — sized to fit even the 200px-tall minimum frame */}
-          {showError && playerError && (
-            <div
-              role="alert"
-              className={`pointer-events-auto absolute inset-0 z-[35] flex flex-col items-center justify-center bg-[radial-gradient(120%_100%_at_50%_0%,rgba(84,20,70,0.92)_0%,rgba(9,10,23,0.98)_60%,#05050e_100%)] text-center ${
-                compact ? 'gap-1.5 p-2' : 'gap-2 p-3'
-              }`}
-            >
-              <div className="flex items-center justify-center gap-2">
-                <span
-                  className={`flex shrink-0 items-center justify-center rounded-lg border border-rose-400/35 bg-rose-500/15 text-rose-200 shadow-[0_0_20px_-6px_rgba(244,63,94,0.7)] ${
-                    compact ? 'h-6 w-6' : 'h-7 w-7'
-                  }`}
-                >
-                  <TriangleAlert className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
-                </span>
-                <p
-                  className={`font-black tracking-tight text-white ${
-                    compact ? 'text-[11.5px]' : 'text-[13.5px]'
-                  }`}
-                >
-                  Video unavailable
-                </p>
-                {!compact && playerError.code > 0 && (
-                  <span
-                    className="rounded-md border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400"
-                    title="YouTube player error code"
-                  >
-                    Error {playerError.code}
-                  </span>
-                )}
-              </div>
-
-              <p
-                className={`mx-auto line-clamp-2 max-w-[28rem] leading-snug text-slate-300 ${
-                  compact ? 'text-[10px]' : 'text-[11px]'
-                }`}
-              >
-                {playerError.message}
+            <div className="rounded-lg border border-white/10 bg-[#141417]/88 px-3.5 py-1.5 text-center backdrop-blur-md">
+              <p className="font-display text-[14px] font-bold leading-tight text-[#F2EFE9]">
+                {currentTrack.title}
               </p>
-
-              <div
-                className={`flex flex-wrap items-center justify-center ${
-                  compact ? 'gap-1' : 'gap-1.5'
-                }`}
-              >
-                {backups.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleTryBackup}
-                    title="Switch to the backup karaoke video"
-                    className={`inline-flex items-center justify-center gap-1 rounded-lg bg-gradient-to-r from-fuchsia-500 via-violet-500 to-indigo-500 font-bold text-white shadow-[0_8px_24px_-8px_rgba(217,70,239,0.9)] ring-1 ring-white/20 transition hover:brightness-110 active:scale-[0.97] ${
-                      compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
-                    }`}
-                  >
-                    <SkipForward className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-                    Try Backup Karaoke Video
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRetry}
-                  title="Retry loading this video"
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] font-semibold text-slate-100 transition hover:border-white/30 hover:bg-white/[0.12] hover:text-white active:scale-[0.97] ${
-                    compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
-                  }`}
-                >
-                  <RefreshCw className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-                  Retry
-                </button>
-                <a
-                  href={karaokeSearchUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Find another karaoke version on YouTube"
-                  className={`inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-400/30 bg-cyan-400/10 font-semibold text-cyan-100 transition hover:border-cyan-300/60 hover:bg-cyan-400/20 hover:text-white ${
-                    compact ? 'px-2 py-1 text-[10px]' : 'px-2.5 py-1.5 text-[11px]'
-                  }`}
-                >
-                  <Search className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
-                  Search Karaoke on YouTube ↗
-                </a>
-              </div>
+              <p className="mt-0.5 text-[11.5px] text-[#9A968E]">
+                {currentTrack.artist} · Press Space to sing
+              </p>
             </div>
           )}
         </div>
-      </div>
+      )}
 
-      {/* Moody backdrop wash — sits above the full-stage video, below stage UI */}
-      {isBackdrop && (
-        <>
-          <div
-            className="pointer-events-none absolute inset-0 z-[1] bg-[radial-gradient(120%_80%_at_50%_0%,rgba(145,70,255,0.3)_0%,transparent_58%),linear-gradient(180deg,rgba(5,4,14,0.8)_0%,rgba(7,5,20,0.36)_32%,rgba(5,3,12,0.58)_62%,rgba(4,3,10,0.94)_100%)]"
-            aria-hidden="true"
-          />
-          <div
-            className="pointer-events-none absolute inset-0 z-[1] bg-[radial-gradient(75%_60%_at_50%_45%,transparent_55%,rgba(3,2,10,0.72)_100%)]"
-            aria-hidden="true"
-          />
-        </>
+      {/* Error overlay */}
+      {showError && playerError && (
+        <div
+          role="alert"
+          className="pointer-events-auto absolute inset-0 z-[35] flex flex-col items-center justify-center gap-3 bg-[#0C0C0E]/96 p-6 text-center"
+        >
+          <div className="flex items-center justify-center gap-2">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E5484D]/35 bg-[#E5484D]/15 text-[#E5484D]">
+              <TriangleAlert className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <p className="font-display text-[15px] font-bold tracking-tight text-[#F2EFE9]">
+              Video unavailable
+            </p>
+            {playerError.code > 0 && (
+              <span
+                className="rounded border border-[#26262C] bg-[#1C1C21] px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[#9A968E]"
+                title="YouTube player error code"
+              >
+                Error {playerError.code}
+              </span>
+            )}
+          </div>
+
+          <p className="mx-auto line-clamp-2 max-w-md text-[12.5px] leading-relaxed text-[#9A968E]">
+            {playerError.message}
+          </p>
+
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {backups.length > 0 && (
+              <button
+                type="button"
+                onClick={handleTryBackup}
+                title="Switch to the backup karaoke video"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#F5A623] px-3 py-1.5 text-[12px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-[0.98]"
+              >
+                <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                Try Backup Karaoke Video
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleRetry}
+              title="Retry loading this video"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#26262C] bg-[#1C1C21] px-3 py-1.5 text-[12px] font-medium text-[#F2EFE9] transition-colors hover:border-[#383842] hover:bg-[#24242B] active:scale-[0.98]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Retry
+            </button>
+            <a
+              href={karaokeSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Find another karaoke version on YouTube"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#26262C] bg-[#1C1C21] px-3 py-1.5 text-[12px] font-medium text-[#9A968E] transition-colors hover:border-[#383842] hover:text-[#F2EFE9]"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              Search on YouTube
+            </a>
+          </div>
+        </div>
       )}
     </div>
   );

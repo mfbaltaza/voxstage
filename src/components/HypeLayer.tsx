@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { Flame, Heart, Sparkles, Star } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 
 export interface HypeLayerProps {
@@ -24,15 +25,23 @@ function withAlpha(color: string, alpha: number): string {
   return color;
 }
 
+function renderHypeIcon(label?: string, color = '#f5a623') {
+  const lower = (label ?? '').toLowerCase();
+  const props = { className: 'h-5 w-5', style: { color }, strokeWidth: 2.2 };
+  if (lower.includes('fire')) return <Flame {...props} fill={withAlpha(color, 0.25)} />;
+  if (lower.includes('love')) return <Heart {...props} fill={withAlpha(color, 0.28)} />;
+  if (lower.includes('star')) return <Star {...props} fill={withAlpha(color, 0.28)} />;
+  return <Sparkles {...props} />;
+}
+
 /**
- * Floating stage reactions (hearts, flames, stars, claps, microphones…).
- * Purely decorative: pointer-events-none so it never blocks stage clicks.
+ * Floating stage reactions constrained to the left/right side gutters so they
+ * NEVER cross over the lower third of the karaoke video or obscure lyrics.
  */
 export function HypeLayer({ className = '' }: HypeLayerProps) {
   const hypeEvents = useAppStore((s) => s.hypeEvents);
   const seenAtRef = useRef<Map<number, number>>(new Map());
 
-  // Stamp newly arrived events with their mount time.
   useEffect(() => {
     const now = performance.now();
     const seen = seenAtRef.current;
@@ -41,7 +50,6 @@ export function HypeLayer({ className = '' }: HypeLayerProps) {
     }
   }, [hypeEvents]);
 
-  // Prune events once their float-up animation has finished.
   useEffect(() => {
     const id = window.setInterval(() => {
       const now = performance.now();
@@ -60,7 +68,6 @@ export function HypeLayer({ className = '' }: HypeLayerProps) {
         }
       }
 
-      // Drop bookkeeping for anything removed outside this interval.
       if (seen.size > 0) {
         const live = new Set(current.map((ev) => ev.id));
         for (const key of Array.from(seen.keys())) {
@@ -72,20 +79,20 @@ export function HypeLayer({ className = '' }: HypeLayerProps) {
     return () => window.clearInterval(id);
   }, []);
 
+  if (hypeEvents.length === 0) return null;
+
   return (
     <div
       className={`pointer-events-none absolute inset-0 z-40 overflow-hidden ${className}`}
       aria-hidden="true"
     >
       {hypeEvents.map((ev) => {
-        const x = Number.isFinite(ev.xPct) ? Math.max(4, Math.min(96, ev.xPct)) : 50;
-        const sizeClass =
-          ev.id % 5 === 0
-            ? 'text-4xl sm:text-5xl'
-            : ev.id % 2 === 0
-              ? 'text-3xl sm:text-4xl'
-              : 'text-2xl sm:text-3xl';
-        const bottom = 6 + (ev.id % 4) * 2;
+        // Keep reactions strictly in the left (3–7%) or right (93–97%) side gutters
+        // and starting from the upper-mid vertical band so they never cover lyrics.
+        const onRight = ev.id % 2 === 0;
+        const offset = (ev.id % 4) * 1.1;
+        const x = onRight ? 96.5 - offset : 3.5 + offset;
+        const bottom = 46 + (ev.id % 3) * 6;
 
         return (
           <div
@@ -95,20 +102,20 @@ export function HypeLayer({ className = '' }: HypeLayerProps) {
           >
             <div className="animate-float-up flex flex-col items-center gap-1 will-change-transform">
               <span
-                className={`${sizeClass} select-none leading-none`}
+                className="flex h-10 w-10 items-center justify-center rounded-full border bg-[#141417]/90 shadow-lg backdrop-blur-sm"
                 style={{
-                  filter: `drop-shadow(0 0 14px ${ev.color}) drop-shadow(0 4px 14px rgba(0,0,0,0.55))`,
+                  borderColor: withAlpha(ev.color, 0.5),
+                  boxShadow: `0 6px 20px -4px ${withAlpha(ev.color, 0.45)}`,
                 }}
               >
-                {ev.emoji}
+                {renderHypeIcon(ev.label, ev.color)}
               </span>
               {ev.label && (
                 <span
-                  className="whitespace-nowrap rounded-full border px-2 py-0.5 text-[9.5px] font-black uppercase tracking-[0.14em] text-white shadow-lg"
+                  className="whitespace-nowrap rounded-full border px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-[0.12em] text-[#F2EFE9]"
                   style={{
-                    borderColor: withAlpha(ev.color, 0.6),
-                    backgroundColor: withAlpha(ev.color, 0.22),
-                    textShadow: `0 0 10px ${ev.color}`,
+                    borderColor: withAlpha(ev.color, 0.5),
+                    backgroundColor: '#141417E6',
                   }}
                 >
                   {ev.label}

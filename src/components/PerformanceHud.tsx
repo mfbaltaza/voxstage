@@ -4,41 +4,25 @@ import { useAppStore } from '../store/useAppStore';
 import type { JudgmentTier } from '../types';
 
 export interface PerformanceHudProps {
+  compact?: boolean;
   className?: string;
 }
 
 const STAR_SLOTS = [0, 1, 2, 3, 4] as const;
 
 const JUDGMENT_LABEL: Record<Exclude<JudgmentTier, null>, string> = {
-  PERFECT: 'PERFECT!',
-  GREAT: 'GREAT!',
+  PERFECT: 'PERFECT',
+  GREAT: 'GREAT',
   ON_KEY: 'ON KEY',
   OFF: 'OFF KEY',
 };
 
 const JUDGMENT_CLASS: Record<Exclude<JudgmentTier, null>, string> = {
-  PERFECT: 'text-emerald-300 drop-shadow-[0_0_16px_rgba(52,211,153,0.9)]',
-  GREAT: 'text-violet-200 drop-shadow-[0_0_16px_rgba(167,139,250,0.95)]',
-  ON_KEY: 'text-cyan-200 drop-shadow-[0_0_14px_rgba(34,211,238,0.85)]',
-  OFF: 'text-rose-400 drop-shadow-[0_0_12px_rgba(251,113,133,0.8)]',
+  PERFECT: 'border-[#34D399]/45 bg-[#34D399]/15 text-[#34D399]',
+  GREAT: 'border-[#F5A623]/45 bg-[#F5A623]/15 text-[#F5A623]',
+  ON_KEY: 'border-[#38BDF8]/40 bg-[#38BDF8]/12 text-[#38BDF8]',
+  OFF: 'border-[#E5484D]/45 bg-[#E5484D]/15 text-[#E5484D]',
 };
-
-const HUD_KEYFRAMES = `
-@keyframes vox-judgment-pop {
-  0% { opacity: 0; transform: translateY(12px) scale(0.55); }
-  16% { opacity: 1; transform: translateY(-3px) scale(1.18); }
-  32% { transform: translateY(0) scale(1); }
-  68% { opacity: 1; }
-  100% { opacity: 0; transform: translateY(-16px) scale(0.96); }
-}
-.vox-judgment-pop { animation: vox-judgment-pop 0.72s cubic-bezier(0.22, 1, 0.36, 1) both; }
-@keyframes vox-pop {
-  0% { transform: scale(0.72); }
-  55% { transform: scale(1.18); }
-  100% { transform: scale(1); }
-}
-.vox-pop { animation: vox-pop 0.28s ease-out both; }
-`;
 
 function clamp(v: number, min: number, max: number): number {
   if (!Number.isFinite(v)) return min;
@@ -46,10 +30,10 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * Sleek Twitch Sings–style HUD bar floating over the stage.
- * Score updates animate via direct DOM text writes (no extra React renders).
+ * Compact studio telemetry card placed alongside the Pitch Highway below the
+ * hero video — never overlays the video frame or burned-in lyrics.
  */
-export function PerformanceHud({ className = '' }: PerformanceHudProps) {
+export function PerformanceHud({ compact = false, className = '' }: PerformanceHudProps) {
   const perf = useAppStore((s) => s.performance);
   const rawGradId = useId();
   const starGradId = `vox-star-grad-${rawGradId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -57,7 +41,6 @@ export function PerformanceHud({ className = '' }: PerformanceHudProps) {
   const scoreRef = useRef<HTMLSpanElement | null>(null);
   const scoreShownRef = useRef(0);
 
-  // Animated score counter — eases upward, snaps on reset.
   useEffect(() => {
     const el = scoreRef.current;
     if (!el) return;
@@ -109,10 +92,11 @@ export function PerformanceHud({ className = '' }: PerformanceHudProps) {
 
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 top-2.5 z-30 flex justify-center px-3 sm:top-3 ${className}`}
+      className={`flex h-full select-none flex-col justify-between rounded-xl border border-[#26262C] bg-[#141417] ${
+        compact ? 'px-3 py-1.5' : 'px-3.5 py-2.5'
+      } ${className}`}
+      aria-label="Performance score and accuracy"
     >
-      <style>{HUD_KEYFRAMES}</style>
-
       <svg width="0" height="0" className="absolute" aria-hidden="true" focusable="false">
         <defs>
           <linearGradient id={starGradId} x1="0%" y1="0%" x2="100%" y2="100%">
@@ -122,124 +106,111 @@ export function PerformanceHud({ className = '' }: PerformanceHudProps) {
         </defs>
       </svg>
 
-      <div className="relative w-full max-w-[640px] select-none">
-        {showJudgment && judgment !== null && (
-          <div
-            className="pointer-events-none absolute inset-x-0 top-full z-20 mt-1.5 flex justify-center"
-            aria-hidden="true"
-          >
-            <span
-              key={perf.judgmentSeq}
-              className={`vox-judgment-pop font-display whitespace-nowrap text-2xl font-extrabold tracking-tight sm:text-3xl ${JUDGMENT_CLASS[judgment]}`}
-            >
-              {JUDGMENT_LABEL[judgment]}
-            </span>
-          </div>
-        )}
-
-        {/* Flat console HUD strip */}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-[#26262C] bg-[#141417]/95 px-4 py-2 sm:px-5">
-          {/* Score */}
-          <div className="flex min-w-[84px] flex-col">
-            <span className="text-[11px] font-medium text-[#9A968E]">Score</span>
+      {/* Top row: Score + inline judgment + 5-star meter */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <div className="flex flex-col">
+            {!compact && (
+              <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#9A968E]">
+                Score
+              </span>
+            )}
             <span
               ref={scoreRef}
-              className="font-mono text-xl font-bold leading-tight tabular-nums text-[#F2EFE9] sm:text-[22px]"
+              className={`font-mono font-bold leading-none tabular-nums text-[#F2EFE9] ${
+                compact ? 'text-[17px]' : 'text-[22px]'
+              }`}
             >
               0
             </span>
           </div>
 
-          <div className="h-7 w-px bg-[#26262C]" />
-
-          {/* 5-star meter */}
-          <div className="flex flex-col gap-0.5">
-            <span className="text-[11px] font-medium text-[#9A968E]">Rating</span>
-            <div className="flex items-center gap-1.5">
-              <div
-                className="relative"
-                role="img"
-                aria-label={`${stars.toFixed(1)} out of 5 stars`}
-              >
-                <div className="flex gap-0.5">
-                  {STAR_SLOTS.map((i) => (
-                    <Star
-                      key={i}
-                      className="h-4 w-4 text-[#2C2C34]"
-                      fill="rgba(255,255,255,0.03)"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  ))}
-                </div>
-                <div
-                  className="pointer-events-none absolute left-0 top-0 h-full overflow-hidden transition-[width] duration-300 ease-out"
-                  style={{ width: `${starsPct.toFixed(2)}%` }}
-                >
-                  <div className="flex w-max gap-0.5">
-                    {STAR_SLOTS.map((i) => (
-                      <Star
-                        key={i}
-                        className="h-4 w-4"
-                        fill={`url(#${starGradId})`}
-                        stroke="none"
-                        aria-hidden="true"
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-              <span className="font-mono text-[11px] tabular-nums text-[#9A968E]">
-                {stars.toFixed(1)}
-              </span>
-            </div>
-          </div>
-
-          <div className="h-7 w-px bg-[#26262C]" />
-
-          {/* Combo + multiplier */}
-          <div className="flex items-center gap-2">
-            <div className="flex flex-col leading-none">
-              <span className="text-[11px] font-medium text-[#9A968E]">Combo</span>
-              <span
-                className={`mt-0.5 font-mono text-base font-bold leading-none tabular-nums ${
-                  hot ? 'text-[#F5A623]' : combo > 0 ? 'text-[#F2EFE9]' : 'text-[#625F59]'
-                }`}
-              >
-                {combo}x
-              </span>
-            </div>
-            {hot && <Flame className="h-4 w-4 text-[#F5A623]" aria-hidden="true" />}
+          {showJudgment && judgment !== null && (
             <span
-              key={multiplier}
-              title={`${multiplier}x score multiplier`}
-              className={`vox-pop flex h-6 min-w-8 items-center justify-center rounded px-1.5 font-mono text-[11px] font-bold tabular-nums ${multPillClass}`}
+              key={perf.judgmentSeq}
+              className={`vox-judgment-pop rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider ${JUDGMENT_CLASS[judgment]}`}
             >
-              {multiplier}x
+              {JUDGMENT_LABEL[judgment]}
             </span>
-          </div>
+          )}
+        </div>
 
-          {/* Pitch stability + accuracy */}
-          <div className="ml-auto flex min-w-[128px] flex-col gap-1 sm:basis-[148px]">
-            <div className="flex items-center gap-2">
-              <span className="text-[11px] text-[#9A968E]">Stability</span>
-              <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-[#26262C]">
-                <div
-                  className="h-full rounded-full bg-[#34D399] transition-[width] duration-200 ease-out"
-                  style={{ width: `${stabilityPct}%` }}
+        {/* 5-star rating */}
+        <div className="flex flex-col items-end gap-0.5">
+          <div
+            className="relative"
+            role="img"
+            aria-label={`${stars.toFixed(1)} out of 5 stars`}
+          >
+            <div className="flex gap-0.5">
+              {STAR_SLOTS.map((i) => (
+                <Star
+                  key={i}
+                  className={compact ? 'h-3.5 w-3.5 text-[#2C2C34]' : 'h-4 w-4 text-[#2C2C34]'}
+                  fill="rgba(255,255,255,0.03)"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
                 />
-              </div>
-              <span className="w-8 text-right font-mono text-[10.5px] tabular-nums text-[#F2EFE9]">
-                {stabilityPct}%
-              </span>
+              ))}
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#9A968E]">Accuracy</span>
-              <span className="font-mono text-[11px] font-semibold tabular-nums text-[#F2EFE9]">
-                {accuracyPct}%
-              </span>
+            <div
+              className="pointer-events-none absolute left-0 top-0 h-full overflow-hidden transition-[width] duration-300 ease-out"
+              style={{ width: `${starsPct.toFixed(2)}%` }}
+            >
+              <div className="flex w-max gap-0.5">
+                {STAR_SLOTS.map((i) => (
+                  <Star
+                    key={i}
+                    className={compact ? 'h-3.5 w-3.5' : 'h-4 w-4'}
+                    fill={`url(#${starGradId})`}
+                    stroke="none"
+                    aria-hidden="true"
+                  />
+                ))}
+              </div>
             </div>
           </div>
+          {!compact && (
+            <span className="font-mono text-[10.5px] tabular-nums text-[#9A968E]">
+              {stars.toFixed(1)} / 5.0
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Bottom row: Combo + Multiplier + Stability + Accuracy */}
+      <div className="flex items-center gap-3 border-t border-[#26262C]/80 pt-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={`font-mono text-[13px] font-bold leading-none tabular-nums ${
+              hot ? 'text-[#F5A623]' : combo > 0 ? 'text-[#F2EFE9]' : 'text-[#6C6860]'
+            }`}
+          >
+            {combo}x
+          </span>
+          {hot && <Flame className="h-3.5 w-3.5 text-[#F5A623]" aria-hidden="true" />}
+          <span
+            key={multiplier}
+            title={`${multiplier}x score multiplier`}
+            className={`vox-pop flex h-5 min-w-7 items-center justify-center rounded px-1 font-mono text-[10.5px] font-bold tabular-nums ${multPillClass}`}
+          >
+            {multiplier}x
+          </span>
+        </div>
+
+        <div className="h-3.5 w-px shrink-0 bg-[#26262C]" aria-hidden="true" />
+
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="shrink-0 text-[10.5px] text-[#9A968E]">Stab</span>
+          <div className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-[#26262C]">
+            <div
+              className="h-full rounded-full bg-[#34D399] transition-[width] duration-200 ease-out"
+              style={{ width: `${stabilityPct}%` }}
+            />
+          </div>
+          <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[#F2EFE9]">
+            {accuracyPct}%
+          </span>
         </div>
       </div>
     </div>

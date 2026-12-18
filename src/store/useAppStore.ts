@@ -8,7 +8,6 @@ import type {
   RightRailTab,
   SavedRecording,
   ScaleId,
-  StageLayoutMode,
   TrackItem,
   VocalFxParams,
   VocalPresetId,
@@ -103,7 +102,7 @@ interface AppState {
   restartSeq: number;
 
   // Stage & UI
-  stageLayout: StageLayoutMode;
+  drawerOpen: boolean;
   rightRailTab: RightRailTab;
   cleanStageMode: boolean;
   audioCheckOpen: boolean;
@@ -156,7 +155,9 @@ interface AppState {
   requestPlayToggle: () => void;
   requestRestart: () => void;
 
-  setStageLayout: (mode: StageLayoutMode) => void;
+  setDrawerOpen: (open: boolean) => void;
+  openDrawerTab: (tab: RightRailTab) => void;
+  toggleDrawerTab: (tab: RightRailTab) => void;
   setRightRailTab: (tab: RightRailTab) => void;
   setCleanStageMode: (clean: boolean) => void;
   setAudioCheckOpen: (open: boolean) => void;
@@ -205,7 +206,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   playToggleSeq: 0,
   restartSeq: 0,
 
-  stageLayout: 'theater',
+  drawerOpen: false,
   rightRailTab: 'studio',
   cleanStageMode: false,
   audioCheckOpen: false,
@@ -351,7 +352,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       performance: { ...INITIAL_PERFORMANCE_STATS },
     })),
 
-  setStageLayout: (stageLayout) => set({ stageLayout }),
+  setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
+  openDrawerTab: (rightRailTab) =>
+    set({ rightRailTab, drawerOpen: true, cleanStageMode: false }),
+  toggleDrawerTab: (tab) =>
+    set((s) => {
+      if (s.drawerOpen && s.rightRailTab === tab && !s.cleanStageMode) {
+        return { drawerOpen: false };
+      }
+      return { rightRailTab: tab, drawerOpen: true, cleanStageMode: false };
+    }),
   setRightRailTab: (rightRailTab) => set({ rightRailTab }),
   setCleanStageMode: (cleanStageMode) => set({ cleanStageMode }),
   setAudioCheckOpen: (audioCheckOpen) => set({ audioCheckOpen }),

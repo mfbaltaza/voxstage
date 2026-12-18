@@ -32,8 +32,6 @@ export type VocalPresetId =
   | 'bypass'
   | 'custom';
 
-export type StageLayoutMode = 'theater' | 'backdrop' | 'pip';
-
 export type RightRailTab = 'studio' | 'queue';
 
 export type RecordingMode = 'vocals' | 'mix';

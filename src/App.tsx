@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ListMusic, MicVocal } from 'lucide-react';
+import { ListMusic, MicVocal, X } from 'lucide-react';
 import { audioEngine } from './audio/AudioEngine';
 import { tabKeyDetector } from './audio/TabKeyDetector';
 import { performanceEngine } from './scoring/PerformanceEngine';
@@ -19,10 +19,10 @@ import { ResultsOverlay } from './components/ResultsOverlay';
 import type { RightRailTab } from './types';
 
 const HYPE_BURST: [emoji: string, label: string, color: string][] = [
-  ['🔥', 'Fire', '#ff7a3d'],
-  ['💜', 'Love', '#a855f7'],
+  ['🔥', 'Fire', '#f5a623'],
+  ['💜', 'Love', '#e5484d'],
   ['⭐', 'Star', '#facc15'],
-  ['👏', 'Clap', '#38bdf8'],
+  ['👏', 'Clap', '#34d399'],
 ];
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -54,7 +54,8 @@ const RAIL_TABS: { id: RightRailTab; label: string; icon: typeof MicVocal }[] = 
 
 export function App() {
   const cleanStageMode = useAppStore((s) => s.cleanStageMode);
-  const stageLayout = useAppStore((s) => s.stageLayout);
+  const drawerOpen = useAppStore((s) => s.drawerOpen);
+  const setDrawerOpen = useAppStore((s) => s.setDrawerOpen);
   const rightRailTab = useAppStore((s) => s.rightRailTab);
   const setRightRailTab = useAppStore((s) => s.setRightRailTab);
   const queueLength = useAppStore((s) => s.queue.length);
@@ -92,7 +93,6 @@ export function App() {
     state.playTrack(first);
     state.setIsPlaying(false);
 
-    // Seed the next few curated tracks so the Queue tab and "Skip Next" are alive immediately.
     for (const track of rest.slice(0, 3)) {
       useAppStore.getState().addToQueue(track);
     }
@@ -115,7 +115,6 @@ export function App() {
 
   /* ------------------------------------------------------------------ */
   /*  Safety net: surface Recording Review whenever a fresh take lands    */
-  /*  (e.g. the browser ended capture via its own "Stop sharing" button)  */
   /* ------------------------------------------------------------------ */
   useEffect(() => {
     if (!lastRecordingId) return;
@@ -141,8 +140,8 @@ export function App() {
 
   /* ------------------------------------------------------------------ */
   /*  Global keyboard shortcuts                                          */
-  /*  Space = Play/Pause · C = Clean Stage · Esc = Exit/Close            */
-  /*  H = Hype burst      · M = Mic Mute                                  */
+  /*  Space = Play/Pause · C/F = Focus Mode · Esc = Exit/Close           */
+  /*  S = Vocal Studio   · Q = Queue        · M = Mic Mute · H = Hype    */
   /* ------------------------------------------------------------------ */
   useEffect(() => {
     let spaceKeyDownHandled = false;
@@ -155,7 +154,6 @@ export function App() {
       const key = e.key;
       const lower = key.toLowerCase();
 
-      // Esc always works: exits Clean Stage first, then closes the topmost modal.
       if (key === 'Escape') {
         spaceKeyDownHandled = false;
         if (state.cleanStageMode) {
@@ -167,6 +165,8 @@ export function App() {
           state.setRecordingReviewOpen(false);
         } else if (state.resultsOpen) {
           state.setResultsOpen(false);
+        } else if (state.drawerOpen) {
+          state.setDrawerOpen(false);
         }
         return;
       }
@@ -176,8 +176,7 @@ export function App() {
         state.recordingReviewOpen ||
         state.resultsOpen;
 
-      // C toggles Clean Stage (OBS mode) — also exits it while active.
-      if (lower === 'c' && !e.repeat) {
+      if ((lower === 'c' || lower === 'f') && !e.repeat) {
         if (anyModalOpen && !state.cleanStageMode) return;
         e.preventDefault();
         state.setCleanStageMode(!state.cleanStageMode);
@@ -186,7 +185,6 @@ export function App() {
 
       if (anyModalOpen) return;
 
-      // Space: Play / Pause
       if (key === ' ' || e.code === 'Space') {
         e.preventDefault();
         if (e.repeat) return;
@@ -197,14 +195,24 @@ export function App() {
 
       if (e.repeat) return;
 
-      // M: Toggle mic mute
+      if (lower === 's') {
+        e.preventDefault();
+        state.toggleDrawerTab('studio');
+        return;
+      }
+
+      if (lower === 'q') {
+        e.preventDefault();
+        state.toggleDrawerTab('queue');
+        return;
+      }
+
       if (lower === 'm') {
         e.preventDefault();
         state.setMicMuted(!state.micMuted);
         return;
       }
 
-      // H: Hype burst
       if (lower === 'h') {
         e.preventDefault();
         HYPE_BURST.forEach(([emoji, label, color], index) => {
@@ -216,8 +224,6 @@ export function App() {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      // Prevent a focused <button> from being "clicked" by the Space keyup
-      // when Space was already consumed as Play/Pause.
       if (spaceKeyDownHandled && (e.key === ' ' || e.code === 'Space')) {
         spaceKeyDownHandled = false;
         e.preventDefault();
@@ -232,67 +238,79 @@ export function App() {
     };
   }, []);
 
-  // Where the pitch highway lives for each stage layout:
-  // - theater: directly beneath the framed 16:9 video (mirrors YouTubeStage's frame geometry)
-  // - backdrop: lower panel with a soft top fade so the full-bleed video stays visible above
-  // - pip: fills the whole stage while the video floats top-right
-  const highwayPlacement =
-    stageLayout === 'theater'
-      ? 'pointer-events-none absolute inset-x-0 bottom-0 top-[calc(76px+clamp(200px,34%,300px))] z-10 px-3 pb-2.5 sm:px-4'
-      : stageLayout === 'backdrop'
-        ? 'pointer-events-none absolute inset-x-3 bottom-2.5 top-[48%] z-10 [mask-image:linear-gradient(to_bottom,transparent_0%,black_15%)] sm:inset-x-4'
-        : 'pointer-events-none absolute inset-x-3 bottom-2.5 top-3 z-10 sm:inset-x-4';
+  const showDrawer = !cleanStageMode && drawerOpen;
 
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-[#0C0C0E] text-[#F2EFE9]">
-      {/* Header (also renders the floating "Exit Clean Stage" pill in OBS mode) */}
+      {/* Slim studio header (or floating Exit Focus pill in Focus mode) */}
       <TopBar />
 
-      {/* Workspace: stage + right console */}
-      <div className="relative z-10 flex min-h-0 flex-1">
+      {/* Workspace: stage-first hero + collapsible studio drawer */}
+      <div className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         <main className="relative flex min-w-0 flex-1 flex-col">
-          {/* Stage canvas + overlays */}
+          {/* Stage: hero 16:9 video above + compact telemetry strip below */}
           <section
-            className="relative min-h-0 flex-1 overflow-hidden bg-[#0A0A0C]"
+            className={`relative flex min-h-0 flex-1 flex-col bg-[#0B0B0E] ${
+              cleanStageMode ? 'gap-2 p-2 sm:p-2.5' : 'gap-2 px-3 pb-2 pt-2.5 sm:px-4'
+            }`}
             aria-label="Karaoke stage"
           >
-            {/* Subtle warm overhead tungsten pool — single deliberate stage cue */}
+            {/* Subtle overhead tungsten glow */}
             <div
               className="pointer-events-none absolute inset-0 z-0"
               aria-hidden="true"
               style={{
                 background:
-                  'radial-gradient(75% 48% at 50% 0%, rgba(245, 166, 35, 0.06) 0%, rgba(10, 10, 12, 0) 70%)',
+                  'radial-gradient(65% 38% at 50% 0%, rgba(245, 166, 35, 0.055) 0%, rgba(11, 11, 14, 0) 72%)',
               }}
             />
 
-            {/* YouTube video stage (absolute; adapts to theater / backdrop / PiP) */}
-            <YouTubeStage />
-
-            {/* Real-time pitch highway panel */}
-            <div className={highwayPlacement}>
-              <PitchHighway />
+            {/* Hero 16:9 YouTube video slot — fills maximum uncropped 16:9 area */}
+            <div className="stage-video-slot relative z-10 flex min-h-0 flex-1 items-center justify-center">
+              <YouTubeStage />
             </div>
 
-            {/* Score / stars / judgement HUD */}
-            <PerformanceHud />
+            {/* Compact pitch + score telemetry strip — strictly below the video */}
+            <div
+              className={`relative z-20 mx-auto flex w-full max-w-[1680px] shrink-0 items-stretch gap-2 ${
+                cleanStageMode ? 'h-[70px]' : 'h-[98px] xl:h-[110px]'
+              }`}
+            >
+              <PerformanceHud
+                compact={cleanStageMode}
+                className={cleanStageMode ? 'w-[272px] shrink-0' : 'w-[292px] shrink-0 xl:w-[320px]'}
+              />
+              <div className="min-w-0 flex-1">
+                <PitchHighway />
+              </div>
+            </div>
 
-            {/* Floating hype reactions */}
+            {/* Side-gutter hype reactions (never overlap video lower third) */}
             <HypeLayer />
           </section>
 
-          {/* Transport bar beneath the stage */}
+          {/* Compact single-row transport bar */}
           {!cleanStageMode && <TransportBar />}
         </main>
 
-        {/* Right studio console (hidden in Clean Stage / OBS mode) */}
-        {!cleanStageMode && (
+        {/* Backdrop scrim when drawer overlays below 2xl (<1536px) */}
+        {showDrawer && (
+          <div
+            className="fixed inset-0 top-11 z-30 bg-black/50 backdrop-blur-[1px] 2xl:hidden"
+            aria-hidden="true"
+            onClick={() => setDrawerOpen(false)}
+          />
+        )}
+
+        {/* Collapsible right studio drawer */}
+        {showDrawer && (
           <aside
-            className="relative z-30 hidden w-[348px] shrink-0 flex-col border-l border-[#26262C] bg-[#141417] lg:flex xl:w-[376px]"
+            id="studio-drawer"
+            className="fixed bottom-0 right-0 top-11 z-40 flex w-[364px] max-w-[92vw] shrink-0 flex-col border-l border-[#26262C] bg-[#141417] shadow-2xl 2xl:static 2xl:z-30 2xl:w-[368px] 2xl:shadow-none"
             aria-label="Studio console"
           >
-            {/* Flat segmented console tabs */}
-            <div className="flex h-11 shrink-0 items-stretch border-b border-[#26262C]">
+            {/* Segmented tabs + close button */}
+            <div className="flex h-10 shrink-0 items-stretch border-b border-[#26262C]">
               {RAIL_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const active = rightRailTab === tab.id;
@@ -302,21 +320,22 @@ export function App() {
                     type="button"
                     onClick={() => setRightRailTab(tab.id)}
                     aria-pressed={active}
-                    className={`relative flex flex-1 items-center justify-center gap-2 text-[13px] font-medium transition-colors ${
+                    className={`relative flex flex-1 items-center justify-center gap-2 text-[12.5px] font-medium transition-colors ${
                       active
                         ? 'bg-[#1A1A1F] text-[#F2EFE9]'
                         : 'text-[#9A968E] hover:bg-[#18181C] hover:text-[#F2EFE9]'
                     }`}
                   >
                     <Icon
-                      className={`h-3.5 w-3.5 ${active ? 'text-[#F5A623]' : 'text-[#625F59]'}`}
+                      className={`h-3.5 w-3.5 ${active ? 'text-[#F5A623]' : 'text-[#6C6860]'}`}
+                      aria-hidden="true"
                     />
                     {tab.label}
                     {tab.id === 'queue' && (
                       <span
-                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                        className={`rounded px-1.5 py-px font-mono text-[10px] tabular-nums ${
                           active
-                            ? 'bg-[#F5A623]/15 text-[#F5A623]'
+                            ? 'bg-[#F5A623]/18 text-[#F5A623]'
                             : 'bg-[#222228] text-[#9A968E]'
                         }`}
                       >
@@ -332,9 +351,19 @@ export function App() {
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                title="Close drawer (Esc)"
+                aria-label="Close studio drawer"
+                className="flex w-10 shrink-0 items-center justify-center border-l border-[#26262C] text-[#9A968E] transition-colors hover:bg-[#1C1C21] hover:text-[#F2EFE9]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
 
-            {/* Console content */}
+            {/* Drawer content */}
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               {rightRailTab === 'studio' ? <VocalStudioPanel /> : <QueuePanel />}
             </div>
