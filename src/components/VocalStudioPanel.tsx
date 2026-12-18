@@ -1,22 +1,16 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  Activity,
   Check,
   ChevronDown,
   Headphones,
   LoaderCircle,
   Mic,
   MicOff,
-  Music2,
   Power,
   Radio,
   RotateCcw,
-  SlidersHorizontal,
-  SlidersVertical,
-  Sparkles,
   TriangleAlert,
-  Waves,
   X,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -54,23 +48,21 @@ const SCALE_ORDER: ScaleId[] = [
   'mixolydian',
 ];
 
-type Tone = 'violet' | 'fuchsia' | 'cyan' | 'amber' | 'emerald';
+const THUMB_PX = 10;
 
-const ACCENT_BOX: Record<Tone, string> = {
-  violet: 'text-[#F5A623]',
-  fuchsia: 'text-[#F5A623]',
-  cyan: 'text-[#34D399]',
-  amber: 'text-[#F5A623]',
-  emerald: 'text-[#34D399]',
-};
+const BTN =
+  'inline-flex h-9 items-center justify-center gap-2 rounded-[4px] border px-3 text-[12px] font-medium transition-colors active:translate-y-px disabled:cursor-not-allowed';
+const BTN_PRIMARY = `${BTN} border-amber-stage bg-amber-stage font-semibold text-booth hover:bg-[#f7b546] hover:border-[#f7b546] disabled:opacity-70`;
+const BTN_SECONDARY = `${BTN} border-hairline-strong bg-console-raised text-ink hover:bg-console-hover disabled:opacity-60`;
+const BTN_APPLIED = `${BTN} border-pitch-lock/50 bg-console-raised text-pitch-lock hover:bg-console-hover`;
+const BTN_ENGAGED = `${BTN} border-amber-stage/60 bg-[#2b2418] text-ink hover:bg-[#33291a]`;
 
-const ACCENT_INPUT: Record<Tone, string> = {
-  violet: 'accent-[#F5A623]',
-  fuchsia: 'accent-[#F5A623]',
-  cyan: 'accent-[#34D399]',
-  amber: 'accent-[#F5A623]',
-  emerald: 'accent-[#34D399]',
-};
+const SLIDER =
+  'h-4 w-full cursor-pointer appearance-none bg-transparent ' +
+  '[&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:[background:var(--track)] ' +
+  '[&::-webkit-slider-thumb]:-mt-1.5 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-2.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-[2px] [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-booth [&::-webkit-slider-thumb]:[background:linear-gradient(90deg,#d9d5cd_0_38%,#f5a623_38%_62%,#d9d5cd_62%)] [&::-webkit-slider-thumb]:shadow-[0_1px_3px_rgba(0,0,0,0.6)] ' +
+  '[&::-moz-range-track]:h-1 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:[background:var(--track)] ' +
+  '[&::-moz-range-thumb]:box-border [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-2.5 [&::-moz-range-thumb]:rounded-[2px] [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-booth [&::-moz-range-thumb]:[background:linear-gradient(90deg,#d9d5cd_0_38%,#f5a623_38%_62%,#d9d5cd_62%)]';
 
 function runAudio(result: void | Promise<unknown>): void {
   void Promise.resolve(result).catch((err) => {
@@ -98,30 +90,88 @@ function formatDb(v: number): string {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Small reusable primitives                                          */
+/*  Panel primitives                                                   */
 /* ------------------------------------------------------------------ */
 
-const CardHeader = memo(function CardHeader({
-  icon,
-  title,
-  tone,
-  right,
+type LampTone = 'amber' | 'green' | 'red';
+
+const LAMP_ON: Record<LampTone, string> = {
+  amber: 'bg-amber-stage shadow-[0_0_6px_rgba(245,166,35,0.75)]',
+  green: 'bg-pitch-lock shadow-[0_0_6px_rgba(52,211,153,0.75)]',
+  red: 'bg-on-air shadow-[0_0_6px_rgba(229,72,77,0.75)]',
+};
+
+const Lamp = memo(function Lamp({
+  on,
+  tone = 'amber',
+  pulse = false,
 }: {
-  icon: ReactNode;
-  title: string;
-  tone: Tone;
-  right?: ReactNode;
+  on: boolean;
+  tone?: LampTone;
+  pulse?: boolean;
 }) {
   return (
-    <div className="mb-3 flex items-center justify-between gap-2">
-      <div className="flex items-center gap-2">
-        <span className={`flex items-center justify-center ${ACCENT_BOX[tone]}`}>
-          {icon}
-        </span>
-        <h3 className="text-[13px] font-semibold tracking-tight text-[#F2EFE9]">{title}</h3>
+    <span
+      aria-hidden="true"
+      className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-150 ${
+        on ? LAMP_ON[tone] : 'bg-[#2e2e36] shadow-[inset_0_0_0_1px_#3a3a44]'
+      } ${on && pulse ? 'motion-safe:animate-pulse' : ''}`}
+    />
+  );
+});
+
+const Readout = memo(function Readout({
+  children,
+  className = '',
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span
+      className={`inline-flex min-h-5 items-center rounded-[3px] border border-hairline bg-booth px-1.5 font-mono text-[11px] tabular-nums leading-none text-ink ${className}`}
+    >
+      {children}
+    </span>
+  );
+});
+
+const Module = memo(function Module({
+  index,
+  title,
+  lit = false,
+  right,
+  flush = false,
+  children,
+}: {
+  index: string;
+  title: string;
+  lit?: boolean;
+  right?: ReactNode;
+  flush?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section className="relative py-4" aria-label={title}>
+      <span
+        aria-hidden="true"
+        className={`absolute inset-y-0 left-0 w-[2px] transition-colors duration-150 ${
+          lit ? 'bg-amber-stage' : 'bg-transparent'
+        }`}
+      />
+      <div className="mb-3.5 flex min-h-5 items-center justify-between gap-3 px-4">
+        <div className="flex items-baseline gap-2.5">
+          <span aria-hidden="true" className="font-mono text-[10px] tabular-nums text-ink-faint">
+            {index}
+          </span>
+          <h3 className="font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-ink">
+            {title}
+          </h3>
+        </div>
+        {right}
       </div>
-      {right}
-    </div>
+      <div className={flush ? '' : 'px-4'}>{children}</div>
+    </section>
   );
 });
 
@@ -144,15 +194,16 @@ const ToggleSwitch = memo(function ToggleSwitch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5A623] disabled:cursor-not-allowed disabled:opacity-40 ${
-        checked
-          ? 'border-[#F5A623] bg-[#F5A623]'
-          : 'border-[#2E2E36] bg-[#0C0C0E]'
+      className={`relative inline-flex h-[22px] w-10 shrink-0 items-center rounded-[4px] border transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-40 ${
+        checked ? 'border-amber-stage/60 bg-[#2b2418]' : 'border-hairline-strong bg-booth'
       }`}
     >
       <span
-        className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform duration-150 ${
-          checked ? 'translate-x-[18px] bg-[#0C0C0E]' : 'translate-x-[3px] bg-[#9A968E]'
+        aria-hidden="true"
+        className={`absolute top-[3px] h-4 w-[18px] rounded-[2px] transition-[left,background-color] duration-150 ${
+          checked
+            ? 'left-[19px] bg-amber-stage shadow-[0_0_8px_rgba(245,166,35,0.45)]'
+            : 'left-[3px] bg-[#4a4a55]'
         }`}
       />
     </button>
@@ -169,7 +220,7 @@ const RangeControl = memo(function RangeControl({
   onChange,
   leftHint,
   rightHint,
-  tone = 'violet',
+  bipolar = false,
 }: {
   label: string;
   value: number;
@@ -180,81 +231,215 @@ const RangeControl = memo(function RangeControl({
   onChange: (value: number) => void;
   leftHint?: string;
   rightHint?: string;
-  tone?: Tone;
+  bipolar?: boolean;
 }) {
+  const id = useId();
+  const span = max - min;
+  const frac = span > 0 ? Math.min(1, Math.max(0, (value - min) / span)) : 0;
+  const origin = bipolar ? 0.5 : 0;
+  const lo = Math.min(origin, frac);
+  const hi = Math.max(origin, frac);
+  const at = (f: number) => `calc(${THUMB_PX / 2}px + (100% - ${THUMB_PX}px) * ${f})`;
+  const a = bipolar ? at(lo) : '0px';
+  const b = at(hi);
+  const track = `linear-gradient(to right,#2e2e36 ${a},#f5a623 ${a},#f5a623 ${b},#2e2e36 ${b})`;
+  const ticks = bipolar ? 8 : 10;
+
   return (
     <div>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] text-[#9A968E]">{label}</span>
-        <span className="font-mono text-[11px] font-medium tabular-nums text-[#F2EFE9]">
-          {display}
-        </span>
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor={id} className="text-[12px] text-ink">
+          {label}
+        </label>
+        <Readout>{display}</Readout>
       </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        aria-label={label}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className={`mt-1.5 h-1.5 w-full cursor-pointer ${ACCENT_INPUT[tone]}`}
-      />
+      <div className="relative mt-1.5 pb-1.5">
+        <input
+          id={id}
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          style={{ '--track': track } as React.CSSProperties}
+          className={SLIDER}
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-[5px] bottom-0 h-[3px] border-r border-[#4a4a55] bg-[linear-gradient(90deg,#4a4a55_1px,transparent_1px)]"
+          style={{ backgroundSize: `${100 / ticks}% 100%` }}
+        />
+        {bipolar && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0 left-1/2 h-[6px] w-px bg-ink-muted"
+          />
+        )}
+      </div>
       {(leftHint || rightHint) && (
-        <div className="mt-0.5 flex justify-between text-[10px] text-[#625F59]">
+        <div className="mt-1 flex justify-between gap-2 font-mono text-[10px] leading-none text-ink-muted">
           <span>{leftHint}</span>
-          <span>{rightHint}</span>
+          <span className="text-right">{rightHint}</span>
         </div>
       )}
     </div>
   );
 });
 
+const SelectField = memo(function SelectField({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-[11px] text-ink-muted">{label}</span>
+      <span className="relative block">
+        <select
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="h-9 w-full cursor-pointer appearance-none rounded-[4px] border border-hairline-strong bg-booth pl-2.5 pr-8 text-[12px] text-ink transition-colors hover:border-ink-faint focus:border-amber-stage"
+        >
+          {children}
+        </select>
+        <ChevronDown
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted"
+        />
+      </span>
+    </label>
+  );
+});
+
+const Segmented = memo(function Segmented({
+  label,
+  options,
+}: {
+  label: string;
+  options: { key: string; text: string; active: boolean; title: string; onSelect: () => void }[];
+}) {
+  return (
+    <div
+      className="inline-flex shrink-0 overflow-hidden rounded-[4px] border border-hairline-strong bg-hairline-strong"
+      role="group"
+      aria-label={label}
+    >
+      {options.map((o, i) => (
+        <button
+          key={o.key}
+          type="button"
+          onClick={o.onSelect}
+          aria-pressed={o.active}
+          title={o.title}
+          className={`h-7 px-3 font-mono text-[11px] tabular-nums transition-colors ${i > 0 ? 'ml-px' : ''} ${
+            o.active
+              ? 'bg-[#2b2418] text-amber-stage shadow-[inset_0_0_0_1px_#f5a623]'
+              : 'bg-console-raised text-ink-muted hover:bg-console-hover hover:text-ink'
+          }`}
+        >
+          {o.text}
+        </button>
+      ))}
+    </div>
+  );
+});
+
+const Notice = memo(function Notice({
+  tone,
+  children,
+  action,
+}: {
+  tone: 'warn' | 'error' | 'info';
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  const bar =
+    tone === 'error' ? 'border-on-air' : tone === 'warn' ? 'border-amber-stage' : 'border-hairline-strong';
+  const bg = tone === 'error' ? 'bg-on-air/[0.07]' : tone === 'warn' ? 'bg-amber-stage/[0.07]' : 'bg-white/[0.02]';
+  return (
+    <div
+      className={`flex items-start justify-between gap-2 border-l-2 ${bar} ${bg} py-2 pl-2.5 pr-2 text-[11.5px] leading-snug text-ink`}
+    >
+      <div className="flex min-w-0 items-start gap-2">{children}</div>
+      {action}
+    </div>
+  );
+});
+
 const RackSection = memo(function RackSection({
   title,
-  icon,
-  tone,
+  lit,
   defaultOpen = true,
   badge,
   children,
 }: {
   title: string;
-  icon: ReactNode;
-  tone: Tone;
+  lit: boolean;
   defaultOpen?: boolean;
   badge?: string;
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="border-t border-[#26262C] first:border-t-0">
+    <div className="border-t border-hairline">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 py-2.5 text-left transition-colors hover:text-[#F2EFE9]"
+        className="flex h-11 w-full items-center justify-between gap-3 px-4 text-left transition-colors hover:bg-console-raised/60"
       >
-        <span className="flex items-center gap-2 text-[12px] font-medium text-[#F2EFE9]">
-          <span className={ACCENT_BOX[tone]}>{icon}</span>
+        <span className="flex items-center gap-2.5 text-[12.5px] font-medium text-ink">
+          <Lamp on={lit} />
           {title}
+          <span className="sr-only">{lit ? '(active)' : '(flat)'}</span>
         </span>
         <span className="flex items-center gap-2">
           {badge && (
-            <span className="font-mono text-[10.5px] tabular-nums text-[#9A968E]">
-              {badge}
-            </span>
+            <span className="font-mono text-[10.5px] tabular-nums text-ink-muted">{badge}</span>
           )}
           <ChevronDown
-            className={`h-3.5 w-3.5 text-[#625F59] transition-transform duration-150 ${
+            aria-hidden="true"
+            className={`h-3.5 w-3.5 text-ink-muted transition-transform duration-150 ${
               open ? 'rotate-180' : ''
             }`}
           />
         </span>
       </button>
-      {open && <div className="space-y-3 pb-3 pt-1">{children}</div>}
+      {open && <div className="space-y-4 px-4 pb-4 pt-1">{children}</div>}
     </div>
   );
 });
+
+function SubUnit({
+  label,
+  lit,
+  spaced = false,
+  children,
+}: {
+  label: string;
+  lit: boolean;
+  spaced?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`space-y-3.5 ${spaced ? 'pt-2' : ''}`}>
+      <div className="flex items-center gap-2 text-[11px] text-ink-muted">
+        <Lamp on={lit} />
+        <span className="uppercase tracking-[0.12em]">{label}</span>
+        <span aria-hidden="true" className="h-px flex-1 bg-hairline" />
+        <span className="font-mono text-[10px]">{lit ? 'ACTIVE' : 'OFF'}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /*  Live chromagram meter (60fps DOM-driven, zero React state/frame)   */
@@ -292,45 +477,45 @@ const ChromagramMeter = memo(function ChromagramMeter({
   }, [detectedKeyRoot, detectedScale]);
 
   return (
-    <div className="rounded-lg border border-white/[0.05] bg-black/30 px-2 pb-1.5 pt-2">
-      <div className="flex h-16 items-end gap-1" aria-hidden="true">
+    <div className="rounded-[3px] border border-hairline bg-booth px-2 pb-1.5 pt-2">
+      <div className="relative flex h-16 items-end gap-1" aria-hidden="true">
+        {[25, 50, 75].map((pct) => (
+          <span
+            key={pct}
+            className="pointer-events-none absolute inset-x-0 h-px bg-hairline"
+            style={{ bottom: `${pct}%` }}
+          />
+        ))}
         {NOTE_NAMES.map((_, idx) => {
           const isRoot = detectedKeyRoot === idx;
           const isInKey = inScale ? inScale.has(idx) : false;
           return (
-            <div
-              key={idx}
-              className="relative flex h-full flex-1 items-end overflow-hidden rounded-[3px] bg-white/[0.035]"
-            >
+            <div key={idx} className="relative flex h-full flex-1 items-end">
               <div
                 ref={(el) => {
                   barsRef.current[idx] = el;
                 }}
                 style={{ height: '4%' }}
-                className={`w-full rounded-t-[3px] bg-gradient-to-t transition-colors duration-300 ${
-                  isRoot
-                    ? 'from-fuchsia-500 via-fuchsia-400 to-cyan-300 shadow-[0_0_12px_rgba(232,121,249,0.65)]'
-                    : isInKey
-                      ? 'from-violet-500/80 to-cyan-400/90'
-                      : 'from-slate-600/60 to-slate-400/50'
+                className={`w-full rounded-t-[2px] transition-colors duration-300 ${
+                  isRoot ? 'bg-amber-stage' : isInKey ? 'bg-amber-stage/45' : 'bg-[#4a4a55]'
                 }`}
               />
             </div>
           );
         })}
       </div>
-      <div className="mt-1 flex gap-1">
+      <div className="mt-1.5 flex gap-1">
         {NOTE_NAMES.map((note, idx) => {
           const isRoot = detectedKeyRoot === idx;
           return (
             <span
               key={note}
-              className={`flex-1 text-center font-mono text-[8.5px] font-bold uppercase leading-none ${
+              className={`flex-1 text-center font-mono text-[9px] leading-none ${
                 isRoot
-                  ? 'text-fuchsia-200'
+                  ? 'font-bold text-amber-stage'
                   : inScale?.has(idx)
-                    ? 'text-cyan-200/80'
-                    : 'text-slate-500'
+                    ? 'text-ink'
+                    : 'text-[#85817a]'
               }`}
             >
               {note}
@@ -423,63 +608,55 @@ const MicMonitoringSection = memo(function MicMonitoringSection() {
     runAudio(audioEngine.setOutputDevice(id));
   }, []);
 
-  return (
-    <section className="px-4 py-4">
-      <CardHeader
-        icon={<Mic className="h-3.5 w-3.5" />}
-        title="Mic & Monitoring"
-        tone="violet"
-        right={
-          <span
-            className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-              micReady
-                ? micMuted
-                  ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
-                  : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
-                : isConnecting
-                  ? 'border-violet-400/40 bg-violet-500/10 text-violet-200'
-                  : micStatus === 'error'
-                    ? 'border-rose-400/40 bg-rose-500/10 text-rose-200'
-                    : 'border-white/10 bg-white/[0.04] text-slate-400'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                micReady
-                  ? micMuted
-                    ? 'bg-amber-400'
-                    : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                  : isConnecting
-                    ? 'animate-pulse bg-violet-400'
-                    : micStatus === 'error'
-                      ? 'bg-rose-400'
-                      : 'bg-slate-600'
-              }`}
-            />
-            {micReady
-              ? micMuted
-                ? 'Muted'
-                : 'Live'
-              : isConnecting
-                ? 'Linking'
-                : micStatus === 'error'
-                  ? 'Error'
-                  : 'Off'}
-          </span>
-        }
-      />
+  const statusText = micReady
+    ? micMuted
+      ? 'Muted'
+      : 'Live'
+    : isConnecting
+      ? 'Linking'
+      : micStatus === 'error'
+        ? 'Error'
+        : 'Off';
 
+  const latch = (on: boolean) =>
+    `flex h-9 items-center gap-2 rounded-[4px] border px-2.5 text-[12px] font-medium transition-colors active:translate-y-px ${
+      on
+        ? 'border-amber-stage/60 bg-[#2b2418] text-ink hover:bg-[#33291a]'
+        : 'border-hairline-strong bg-console-raised text-ink hover:bg-console-hover'
+    }`;
+
+  return (
+    <Module
+      index="01"
+      title="Input"
+      lit={micReady && !micMuted}
+      right={
+        <span
+          className="flex items-center gap-2 font-mono text-[10.5px] text-ink-muted"
+          role="status"
+          aria-live="polite"
+        >
+          <Lamp
+            on={micReady || isConnecting || micStatus === 'error'}
+            tone={micReady ? (micMuted ? 'amber' : 'green') : micStatus === 'error' ? 'red' : 'amber'}
+            pulse={isConnecting}
+          />
+          <span className="sr-only">Microphone</span>
+          {statusText.toUpperCase()}
+        </span>
+      }
+    >
       {!micReady ? (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           <button
             type="button"
             onClick={handleConnect}
             disabled={isConnecting}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#F5A623] px-3 py-2 text-[12.5px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-[0.99] disabled:cursor-wait disabled:opacity-70"
+            className={`${BTN_PRIMARY} w-full disabled:cursor-wait`}
           >
             {isConnecting ? (
               <>
-                <LoaderCircle className="h-4 w-4 animate-spin" />
+                <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" />
                 Connecting Microphone…
               </>
             ) : (
@@ -490,13 +667,13 @@ const MicMonitoringSection = memo(function MicMonitoringSection() {
             )}
           </button>
           {micStatus === 'error' && micError && (
-            <p className="flex items-start gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-rose-200">
-              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <Notice tone="error">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-on-air" />
               <span className="break-words">{micError}</span>
-            </p>
+            </Notice>
           )}
           {micStatus !== 'error' && (
-            <p className="text-center text-[10.5px] text-slate-500">
+            <p className="text-[11px] leading-snug text-ink-muted">
               Autotune, scoring, and recording unlock once your mic is connected.
             </p>
           )}
@@ -508,14 +685,15 @@ const MicMonitoringSection = memo(function MicMonitoringSection() {
             onClick={handleMuteToggle}
             aria-pressed={micMuted}
             title="Mute microphone (M)"
-            className={`flex items-center justify-center gap-2 rounded-xl border px-2.5 py-2 text-[11.5px] font-bold transition active:scale-[0.98] ${
-              micMuted
-                ? 'border-amber-400/60 bg-amber-500/20 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.2)] hover:bg-amber-500/30'
-                : 'border-white/10 bg-white/[0.04] text-slate-200 hover:border-amber-400/50 hover:text-amber-100'
-            }`}
+            className={latch(micMuted)}
           >
-            {micMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-            {micMuted ? 'Muted' : 'Mute Mic'}
+            {micMuted ? (
+              <MicOff className="h-3.5 w-3.5 text-amber-stage" />
+            ) : (
+              <Mic className="h-3.5 w-3.5 text-ink-muted" />
+            )}
+            <span className="flex-1 text-left">{micMuted ? 'Muted' : 'Mute Mic'}</span>
+            <Lamp on={micMuted} />
           </button>
 
           <button
@@ -523,25 +701,19 @@ const MicMonitoringSection = memo(function MicMonitoringSection() {
             onClick={handleMonitorToggle}
             aria-pressed={monitorEnabled}
             title="Hear your processed voice in headphones"
-            className={`flex items-center justify-center gap-2 rounded-xl border px-2.5 py-2 text-[11.5px] font-bold transition active:scale-[0.98] ${
-              monitorEnabled
-                ? 'border-emerald-400/55 bg-emerald-500/20 text-emerald-100 shadow-[0_0_18px_rgba(52,211,153,0.22)] hover:bg-emerald-500/30'
-                : 'border-white/10 bg-white/[0.04] text-slate-200 hover:border-emerald-400/50 hover:text-emerald-100'
-            }`}
+            className={latch(monitorEnabled)}
           >
-            <Headphones className="h-3.5 w-3.5" />
-            Live Monitor
-            <span
-              className={`ml-0.5 h-1.5 w-1.5 rounded-full ${
-                monitorEnabled ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]' : 'bg-slate-600'
-              }`}
+            <Headphones
+              className={`h-3.5 w-3.5 ${monitorEnabled ? 'text-amber-stage' : 'text-ink-muted'}`}
             />
+            <span className="flex-1 text-left">Live Monitor</span>
+            <Lamp on={monitorEnabled} />
           </button>
 
           <button
             type="button"
             onClick={handleDisconnect}
-            className="col-span-2 flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-transparent px-2.5 py-1.5 text-[11px] font-semibold text-slate-400 transition hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-rose-200"
+            className="col-span-2 flex h-8 items-center justify-center gap-1.5 rounded-[4px] border border-transparent text-[11.5px] text-ink-muted transition-colors hover:border-on-air/50 hover:bg-on-air/[0.08] hover:text-ink"
           >
             <Power className="h-3 w-3" />
             Disconnect Microphone
@@ -551,17 +723,17 @@ const MicMonitoringSection = memo(function MicMonitoringSection() {
 
       {/* Headphone safety confirmation */}
       {pendingMonitorConfirm && !monitorEnabled && !headphoneWarningDismissed && (
-        <div className="mt-2.5 rounded-xl border border-amber-400/40 bg-amber-500/[0.12] p-2.5">
+        <div className="mt-3 space-y-2.5 border-l-2 border-amber-stage bg-amber-stage/[0.07] p-2.5">
           <div className="flex items-start justify-between gap-2">
-            <p className="flex items-start gap-2 text-[11.5px] font-semibold leading-snug text-amber-100">
-              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <p className="flex items-start gap-2 text-[12px] font-medium leading-snug text-ink">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-stage" />
               Use wired headphones to prevent speaker feedback!
             </p>
             <button
               type="button"
               onClick={() => setPendingMonitorConfirm(false)}
               aria-label="Cancel live monitor"
-              className="rounded-md p-0.5 text-amber-200/60 transition hover:bg-amber-400/10 hover:text-amber-100"
+              className="rounded-[3px] p-0.5 text-ink-muted transition-colors hover:bg-white/5 hover:text-ink"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -569,76 +741,65 @@ const MicMonitoringSection = memo(function MicMonitoringSection() {
           <button
             type="button"
             onClick={handleConfirmHeadphones}
-            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-[11.5px] font-black text-amber-950 transition hover:bg-amber-300"
+            className={`${BTN_PRIMARY} h-8! w-full`}
           >
-            <Headphones className="h-3.5 w-3.5" />
-            I have headphones
+            <Headphones className="h-3.5 w-3.5" />I have headphones
           </button>
         </div>
       )}
       {micReady && !monitorEnabled && !pendingMonitorConfirm && (
-        <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-cyan-400/25 bg-cyan-500/[0.08] px-2.5 py-2">
-          <p className="flex items-center gap-1.5 text-[11px] font-medium text-cyan-100/90">
-            <Headphones className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
-            Live Monitor is off — turn on to hear your voice &amp; FX.
-          </p>
-          <button
-            type="button"
-            onClick={handleMonitorToggle}
-            className="shrink-0 rounded-lg bg-cyan-400/20 px-2 py-1 text-[10.5px] font-bold text-cyan-100 ring-1 ring-cyan-300/40 transition hover:bg-cyan-400/30"
+        <div className="mt-3">
+          <Notice
+            tone="info"
+            action={
+              <button
+                type="button"
+                onClick={handleMonitorToggle}
+                className="h-6 shrink-0 rounded-[3px] border border-hairline-strong bg-console-raised px-2 text-[11px] font-medium text-ink transition-colors hover:bg-console-hover"
+              >
+                Hear Me
+              </button>
+            }
           >
-            Hear Me
-          </button>
+            <Headphones className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            <span className="text-ink-muted">Monitor off — you won’t hear your voice or FX.</span>
+          </Notice>
         </div>
       )}
       {monitorEnabled && (
-        <p className="mt-2 flex items-center gap-1.5 rounded-lg border border-emerald-400/20 bg-emerald-500/[0.07] px-2.5 py-1.5 text-[10.5px] font-medium text-emerald-200/90">
-          <Headphones className="h-3 w-3 shrink-0" />
-          Live monitor is on — use wired headphones to avoid speaker feedback.
+        <p className="mt-3 flex items-center gap-2 text-[11px] leading-snug text-ink-muted">
+          <Lamp on />
+          Monitor on — use wired headphones to avoid speaker feedback.
         </p>
       )}
 
       {/* Devices */}
-      <div className="mt-3 grid gap-2">
-        <label className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">
-            Input Device
-          </span>
-          <select
-            value={selectedInputId}
-            onChange={(e) => handleInputDeviceChange(e.target.value)}
-            className="w-full truncate rounded-lg border border-white/10 bg-[#0d0f20] px-2.5 py-1.5 text-[11.5px] font-medium text-slate-100 outline-none transition focus:border-violet-400/60 focus:ring-2 focus:ring-violet-500/20"
-          >
-            <option value="">System default microphone</option>
-            {inputDevices.map((d) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.label || 'Microphone'}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="mt-4 grid gap-3 border-t border-hairline pt-4">
+        <SelectField label="Input device" value={selectedInputId} onChange={handleInputDeviceChange}>
+          <option value="">System default microphone</option>
+          {inputDevices.map((d) => (
+            <option key={d.deviceId} value={d.deviceId}>
+              {d.label || 'Microphone'}
+            </option>
+          ))}
+        </SelectField>
 
         {canSelectOutput && (
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">
-              Output Device
-            </span>
-            <select
-              value={selectedOutputId}
-              onChange={(e) => handleOutputDeviceChange(e.target.value)}
-              className="w-full truncate rounded-lg border border-white/10 bg-[#0d0f20] px-2.5 py-1.5 text-[11.5px] font-medium text-slate-100 outline-none transition focus:border-cyan-400/60 focus:ring-2 focus:ring-cyan-500/20"
-            >
-              <option value="">System default output</option>
-              {outputDevices.map((d) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || 'Output device'}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SelectField
+            label="Output device"
+            value={selectedOutputId}
+            onChange={handleOutputDeviceChange}
+          >
+            <option value="">System default output</option>
+            {outputDevices.map((d) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.label || 'Output device'}
+              </option>
+            ))}
+          </SelectField>
         )}
       </div>
-    </section>
+    </Module>
   );
 });
 
@@ -680,56 +841,51 @@ const AutoDetectKeySection = memo(function AutoDetectKeySection({
   }, []);
 
   return (
-    <div className="mt-3 rounded-xl border border-white/[0.06] bg-black/25 p-3">
+    <div className="mt-4 border-t border-hairline pt-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-slate-300">
-          <Radio className="h-3.5 w-3.5 text-cyan-300" />
-          Auto-Detect Key
-          <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[8.5px] font-semibold normal-case tracking-normal text-slate-400">
-            Tab Audio
+        <span className="flex items-center gap-2 text-[12px] font-medium text-ink">
+          <Radio className="h-3.5 w-3.5 text-ink-muted" />
+          Auto-detect key
+          <span className="rounded-[3px] border border-hairline-strong px-1.5 py-0.5 font-mono text-[9.5px] leading-none text-ink-muted">
+            Tab audio
           </span>
         </span>
         {status === 'listening' && (
-          <span className="flex items-center gap-1.5 text-[10px] font-semibold text-cyan-200">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-60" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]" />
-            </span>
-            Live
+          <span
+            className="flex items-center gap-1.5 font-mono text-[10.5px] text-ink-muted"
+            role="status"
+          >
+            <Lamp on pulse />
+            LIVE
           </span>
         )}
       </div>
 
       {!tabAudioSupported || status === 'unsupported' ? (
-        <p className="mt-2.5 flex items-start gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.025] px-2.5 py-2 text-[10.5px] leading-relaxed text-slate-400">
-          <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
-          <span>
-            Live tab-audio key detection requires a Chromium browser (Chrome, Edge,
-            Brave, Opera) over HTTPS or localhost.
-          </span>
-        </p>
+        <div className="mt-3">
+          <Notice tone="info">
+            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            <span className="text-ink-muted">
+              Live tab-audio key detection requires a Chromium browser (Chrome, Edge, Brave, Opera)
+              over HTTPS or localhost.
+            </span>
+          </Notice>
+        </div>
       ) : (
         <>
-          <div className="mt-2.5 flex items-center gap-1.5">
+          <div className="mt-3 flex items-center gap-2">
             {status === 'requesting' ? (
-              <button
-                type="button"
-                disabled
-                className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-violet-400/40 bg-violet-500/15 px-3 py-2 text-[11.5px] font-black tracking-wide text-violet-100 shadow-[0_0_18px_rgba(139,92,246,0.22)] disabled:cursor-wait disabled:opacity-80"
-              >
-                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+              <button type="button" disabled className={`${BTN_SECONDARY} min-w-0 flex-1 disabled:cursor-wait`}>
+                <LoaderCircle className="h-3.5 w-3.5 motion-safe:animate-spin" />
                 Select Tab…
               </button>
             ) : status === 'listening' ? (
               <button
                 type="button"
                 onClick={() => tabKeyDetector.stop()}
-                className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-3 py-2 text-[11.5px] font-black tracking-wide text-emerald-100 shadow-[0_0_18px_rgba(52,211,153,0.22)] transition hover:bg-emerald-500/25 active:scale-[0.99]"
+                className={`${BTN_ENGAGED} min-w-0 flex-1`}
               >
-                <span className="relative flex h-2 w-2 shrink-0">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-65" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.9)]" />
-                </span>
+                <Lamp on pulse />
                 Stop Listening
               </button>
             ) : (
@@ -740,9 +896,9 @@ const AutoDetectKeySection = memo(function AutoDetectKeySection({
                     console.error('[VOXSTAGE] Failed to start tab key detector:', err);
                   });
                 }}
-                className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-[#F5A623] px-3 py-2 text-[12px] font-semibold text-[#0C0C0E] transition-colors hover:bg-[#f7b546] active:scale-[0.99]"
+                className={`${BTN_SECONDARY} min-w-0 flex-1`}
               >
-                <Radio className="h-3.5 w-3.5" />
+                <Radio className="h-3.5 w-3.5 text-amber-stage" />
                 Auto-Detect Key
               </button>
             )}
@@ -755,7 +911,7 @@ const AutoDetectKeySection = memo(function AutoDetectKeySection({
                   useAppStore.getState().resetKeyDetectionReading();
                 }}
                 title="Reset chromagram & detected key"
-                className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-2 text-[11px] font-semibold text-slate-300 transition hover:border-rose-400/40 hover:bg-rose-500/10 hover:text-rose-200 active:scale-[0.98]"
+                className={`${BTN_SECONDARY} shrink-0 px-2.5! text-[11.5px]`}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Reset
@@ -764,10 +920,10 @@ const AutoDetectKeySection = memo(function AutoDetectKeySection({
           </div>
 
           {/* Auto-Apply toggle */}
-          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-white/[0.025] px-2.5 py-2">
+          <div className="mt-3 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-200">Auto-Apply</p>
-              <p className="mt-0.5 text-[9.5px] leading-snug text-slate-500">
+              <p className="text-[12px] text-ink">Auto-Apply</p>
+              <p className="mt-0.5 text-[11px] leading-snug text-ink-muted">
                 Auto-apply when locked
               </p>
             </div>
@@ -779,73 +935,59 @@ const AutoDetectKeySection = memo(function AutoDetectKeySection({
           </div>
 
           {status === 'error' && error && (
-            <p className="mt-2.5 flex items-start gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-2 text-[11px] leading-relaxed text-rose-200">
-              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span className="break-words">{error}</span>
-            </p>
+            <div className="mt-3">
+              <Notice tone="error">
+                <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-on-air" />
+                <span className="break-words">{error}</span>
+              </Notice>
+            </div>
           )}
 
           {status === 'listening' && (
-            <div className="mt-2.5">
-              <ChromagramMeter
-                detectedKeyRoot={detectedKeyRoot}
-                detectedScale={detectedScale}
-              />
+            <div className="mt-3">
+              <ChromagramMeter detectedKeyRoot={detectedKeyRoot} detectedScale={detectedScale} />
             </div>
           )}
 
           {(status === 'listening' || detectedKeyRoot !== null) && (
-            <div className="mt-2.5 space-y-2">
+            <div className="mt-3 space-y-3">
               {status === 'listening' && detectedKeyRoot === null && (
-                <p className="flex items-center gap-1.5 rounded-lg border border-white/[0.05] bg-white/[0.025] px-2.5 py-1.5 text-[10.5px] font-medium text-slate-400">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-400" />
+                <p
+                  className="flex items-center gap-2 text-[11.5px] text-ink-muted"
+                  role="status"
+                  aria-live="polite"
+                >
+                  <Lamp on pulse />
                   {hasSignal ? 'Analyzing harmony…' : 'Play audio in the shared tab…'}
                 </p>
               )}
 
               {detectedKeyRoot !== null && detectedScale !== null && (
-                <div className="rounded-lg border border-cyan-400/20 bg-gradient-to-r from-cyan-500/[0.08] via-violet-500/[0.07] to-fuchsia-500/[0.08] px-2.5 py-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate font-mono text-[13px] font-black tracking-wide text-white">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2" role="status" aria-live="polite">
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <span className="truncate font-mono text-[15px] font-semibold text-ink">
                         {formatKeyScale(detectedKeyRoot, detectedScale)}
                       </span>
-                      <span className="shrink-0 font-mono text-[10.5px] font-bold tabular-nums text-cyan-200/90">
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-ink-muted">
                         {Math.round(confidence * 100)}%
                       </span>
                     </div>
-                    <span
-                      className={`flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
-                        isStable
-                          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
-                          : 'border-cyan-400/35 bg-cyan-500/10 text-cyan-200'
-                      }`}
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          isStable
-                            ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]'
-                            : 'animate-pulse bg-cyan-400'
-                        }`}
-                      />
-                      {isStable ? 'Locked' : 'Listening'}
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] text-ink-muted">
+                      <Lamp on tone={isStable ? 'green' : 'amber'} pulse={!isStable} />
+                      {isStable ? 'LOCKED' : 'LISTENING'}
                     </span>
                   </div>
 
                   {(() => {
-                    const applied =
-                      vocalKeyRoot === detectedKeyRoot && vocalScale === detectedScale;
+                    const applied = vocalKeyRoot === detectedKeyRoot && vocalScale === detectedScale;
                     return (
                       <button
                         type="button"
                         onClick={() =>
                           useAppStore.getState().setKeyScale(detectedKeyRoot, detectedScale)
                         }
-                        className={`mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition active:scale-[0.98] ${
-                          applied
-                            ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100 shadow-[0_0_14px_rgba(52,211,153,0.18)]'
-                            : 'border-white/10 bg-white/[0.05] text-slate-100 hover:border-cyan-400/50 hover:bg-cyan-500/15 hover:text-white'
-                        }`}
+                        className={`${applied ? BTN_APPLIED : BTN_SECONDARY} h-8! w-full`}
                       >
                         {applied ? (
                           <>
@@ -860,21 +1002,17 @@ const AutoDetectKeySection = memo(function AutoDetectKeySection({
                   })()}
 
                   {candidates.length > 1 && (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <span className="text-[9px] font-bold uppercase tracking-[0.12em] text-slate-500">
-                        Other
-                      </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-ink-muted">Other</span>
                       {candidates.slice(1, 3).map((candidate) => (
                         <button
                           key={`${candidate.keyRoot}-${candidate.scale}`}
                           type="button"
                           onClick={() =>
-                            useAppStore
-                              .getState()
-                              .setKeyScale(candidate.keyRoot, candidate.scale)
+                            useAppStore.getState().setKeyScale(candidate.keyRoot, candidate.scale)
                           }
                           title={`Apply ${formatKeyScale(candidate.keyRoot, candidate.scale)}`}
-                          className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[9.5px] font-bold text-slate-300 transition hover:border-violet-400/50 hover:bg-violet-500/15 hover:text-white active:scale-95"
+                          className="rounded-[3px] border border-hairline-strong bg-console-raised px-2 py-1 font-mono text-[10.5px] tabular-nums leading-none text-ink transition-colors hover:bg-console-hover"
                         >
                           {formatKeyScale(candidate.keyRoot, candidate.scale)}{' '}
                           {Math.round(candidate.confidence * 100)}%
@@ -908,19 +1046,16 @@ const KeyScaleSection = memo(function KeyScaleSection() {
   }, [keyRoot, scale]);
 
   return (
-    <section className="px-4 py-4">
-      <CardHeader
-        icon={<Music2 className="h-3.5 w-3.5" />}
-        title="Key & Scale"
-        tone="cyan"
-        right={
-          <span className="rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[11px] font-black tracking-wide text-cyan-100">
-            {formatKeyScale(keyRoot, scale)}
-          </span>
-        }
-      />
-
-      <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Key root note">
+    <Module
+      index="02"
+      title="Key & Scale"
+      right={<Readout className="text-[12px] font-medium">{formatKeyScale(keyRoot, scale)}</Readout>}
+    >
+      <div
+        className="grid grid-cols-6 gap-px overflow-hidden rounded-[4px] border border-hairline-strong bg-hairline-strong"
+        role="group"
+        aria-label="Key root note"
+      >
         {NOTE_NAMES.map((note, idx) => {
           const active = keyRoot === idx;
           return (
@@ -929,10 +1064,10 @@ const KeyScaleSection = memo(function KeyScaleSection() {
               type="button"
               onClick={() => useAppStore.getState().setKeyScale(idx, scale)}
               aria-pressed={active}
-              className={`relative flex h-8 items-center justify-center rounded-md border text-[12px] font-semibold transition-colors active:scale-95 ${
+              className={`h-9 font-mono text-[12px] transition-colors ${
                 active
-                  ? 'border-[#F5A623] bg-[#F5A623] text-[#0C0C0E]'
-                  : 'border-[#26262C] bg-[#1C1C21] text-[#F2EFE9] hover:border-[#3A3A44]'
+                  ? 'bg-[#2b2418] font-semibold text-amber-stage shadow-[inset_0_0_0_1px_#f5a623]'
+                  : 'bg-console-raised text-ink hover:bg-console-hover'
               }`}
             >
               {note}
@@ -941,36 +1076,27 @@ const KeyScaleSection = memo(function KeyScaleSection() {
         })}
       </div>
 
-      <div className="mt-2.5">
-        <label className="flex flex-col gap-1">
-          <span className="text-[11px] font-medium text-[#9A968E]">Scale</span>
-          <select
-            value={scale}
-            onChange={(e) =>
-              useAppStore.getState().setKeyScale(keyRoot, e.target.value as ScaleId)
-            }
-            className="w-full rounded-md border border-[#26262C] bg-[#0C0C0E] px-2.5 py-2 text-[12px] font-medium text-[#F2EFE9] outline-none transition-colors focus:border-[#F5A623]"
-          >
-            {SCALE_ORDER.map((id) => (
-              <option key={id} value={id}>
-                {SCALE_DEFINITIONS[id].label}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="mt-3">
+        <SelectField
+          label="Scale"
+          value={scale}
+          onChange={(v) => useAppStore.getState().setKeyScale(keyRoot, v as ScaleId)}
+        >
+          {SCALE_ORDER.map((id) => (
+            <option key={id} value={id}>
+              {SCALE_DEFINITIONS[id].label}
+            </option>
+          ))}
+        </SelectField>
       </div>
 
-      <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-black/25 px-2.5 py-1.5">
-        <span className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-slate-500">
-          In Scale
-        </span>
-        <span className="truncate font-mono text-[10.5px] font-semibold tracking-wide text-cyan-200/90">
-          {scaleNotes}
-        </span>
+      <div className="mt-3 flex items-baseline justify-between gap-3">
+        <span className="shrink-0 text-[11px] text-ink-muted">In scale</span>
+        <span className="font-mono text-[11px] tracking-wide text-ink">{scaleNotes}</span>
       </div>
 
       <AutoDetectKeySection vocalKeyRoot={keyRoot} vocalScale={scale} />
-    </section>
+    </Module>
   );
 });
 
@@ -988,36 +1114,34 @@ const PresetsSection = memo(function PresetsSection() {
       ? null
       : (VOCAL_PRESET_LIST.find((p) => p.id === activePreset) ?? null);
 
-  const activePresetName =
-    activePresetMeta?.name ?? PRESET_NAMES[activePreset] ?? activePreset;
+  const activePresetName = activePresetMeta?.name ?? PRESET_NAMES[activePreset] ?? activePreset;
 
   const activePresetDescription =
     activePreset === 'custom'
       ? 'Custom vocal chain — tweak any control below.'
-      : (activePresetMeta?.tagline ??
-        'Preset loaded. Fine-tune any control below to make it yours.');
+      : (activePresetMeta?.tagline ?? 'Preset loaded. Fine-tune any control below to make it yours.');
+
+  const slots = VOCAL_PRESET_LIST.length;
+  const hasFillerSlot = slots % 2 === 1;
 
   return (
-    <section className="px-4 py-4">
-      <CardHeader
-        icon={<Sparkles className="h-3.5 w-3.5" />}
-        title="Vocal FX Presets"
-        tone="fuchsia"
-        right={
-          <span
-            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold tracking-wide ${
-              activePreset === 'custom'
-                ? 'border-white/10 bg-white/[0.05] text-slate-300'
-                : 'border-fuchsia-400/35 bg-fuchsia-500/10 text-fuchsia-200'
-            }`}
-          >
+    <Module
+      index="03"
+      title="Preset Bank"
+      right={
+        <span role="status" aria-live="polite">
+          <Readout className={activePreset === 'custom' ? 'text-ink-muted' : 'text-amber-stage'}>
             {activePresetName}
-          </span>
-        }
-      />
-
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Vocal FX presets">
-        {VOCAL_PRESET_LIST.map((preset) => {
+          </Readout>
+        </span>
+      }
+    >
+      <div
+        className="grid grid-cols-2 gap-px overflow-hidden rounded-[4px] border border-hairline-strong bg-hairline-strong"
+        role="group"
+        aria-label="Vocal FX presets"
+      >
+        {VOCAL_PRESET_LIST.map((preset, i) => {
           const active = activePreset === preset.id;
           return (
             <button
@@ -1026,41 +1150,53 @@ const PresetsSection = memo(function PresetsSection() {
               onClick={() => handlePresetClick(preset.id)}
               aria-pressed={active}
               title={`${preset.name} · ${preset.tagline}`}
-              className={`rounded-md border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors active:scale-95 ${
+              className={`flex h-9 items-center gap-2.5 px-2.5 text-left text-[12px] transition-colors ${
                 active
-                  ? 'border-[#F5A623] bg-[#F5A623] text-[#0C0C0E]'
-                  : 'border-[#26262C] bg-[#1C1C21] text-[#F2EFE9] hover:border-[#3A3A44]'
+                  ? 'bg-[#2b2418] text-ink shadow-[inset_0_0_0_1px_#f5a623]'
+                  : 'bg-console-raised text-ink hover:bg-console-hover'
               }`}
             >
-              {preset.name}
+              <span
+                aria-hidden="true"
+                className={`font-mono text-[10px] tabular-nums ${active ? 'text-amber-stage' : 'text-ink-muted'}`}
+              >
+                {String(i + 1).padStart(2, '0')}
+              </span>
+              <span className="min-w-0 flex-1">{preset.name}</span>
+              <Lamp on={active} />
             </button>
           );
         })}
+        {hasFillerSlot && (
+          <div
+            aria-hidden="true"
+            className={`flex h-9 items-center gap-2.5 px-2.5 text-[12px] ${
+              activePreset === 'custom' ? 'bg-[#2b2418] text-ink' : 'bg-console text-ink-muted'
+            }`}
+          >
+            <span className="font-mono text-[10px]">{String(slots + 1).padStart(2, '0')}</span>
+            <span className="flex-1 italic">Custom</span>
+            <Lamp on={activePreset === 'custom'} />
+          </div>
+        )}
       </div>
 
-      <p className="mt-2.5 text-[10.5px] leading-relaxed text-slate-500">
-        {activePresetDescription}
-      </p>
-    </section>
+      <p className="mt-3 text-[11.5px] leading-snug text-ink-muted">{activePresetDescription}</p>
+    </Module>
   );
 });
 
 const AutotuneSection = memo(function AutotuneSection() {
-  const {
-    autotuneEnabled,
-    retuneSpeedMs,
-    correctionStrength,
-    humanize,
-    lowLatencyWindow,
-  } = useAppStore(
-    useShallow((s) => ({
-      autotuneEnabled: s.vocalFx.autotuneEnabled,
-      retuneSpeedMs: s.vocalFx.retuneSpeedMs,
-      correctionStrength: s.vocalFx.correctionStrength,
-      humanize: s.vocalFx.humanize,
-      lowLatencyWindow: s.vocalFx.lowLatencyWindow,
-    }))
-  );
+  const { autotuneEnabled, retuneSpeedMs, correctionStrength, humanize, lowLatencyWindow } =
+    useAppStore(
+      useShallow((s) => ({
+        autotuneEnabled: s.vocalFx.autotuneEnabled,
+        retuneSpeedMs: s.vocalFx.retuneSpeedMs,
+        correctionStrength: s.vocalFx.correctionStrength,
+        humanize: s.vocalFx.humanize,
+        lowLatencyWindow: s.vocalFx.lowLatencyWindow,
+      }))
+    );
 
   const handleToggle = useCallback((next: boolean) => patchFx({ autotuneEnabled: next }), []);
   const handleRetune = useCallback((v: number) => patchFx({ retuneSpeedMs: v }), []);
@@ -1077,33 +1213,22 @@ const AutotuneSection = memo(function AutotuneSection() {
           : 'Natural';
 
   return (
-    <section className="px-4 py-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Activity
-            className={`h-4 w-4 ${autotuneEnabled ? 'text-[#F5A623]' : 'text-[#625F59]'}`}
-          />
-          <div>
-            <h3 className="text-[13px] font-semibold tracking-tight text-[#F2EFE9]">
-              Autotune
-            </h3>
-            <p className="text-[11px] text-[#9A968E]">
-              {autotuneEnabled
-                ? 'Locked to selected key and scale'
-                : 'Bypassed, dry vocal signal'}
-            </p>
-          </div>
-        </div>
-        <ToggleSwitch
-          checked={autotuneEnabled}
-          onChange={handleToggle}
-          label="Master Autotune"
-        />
-      </div>
+    <Module
+      index="04"
+      title="Autotune"
+      lit={autotuneEnabled}
+      right={
+        <ToggleSwitch checked={autotuneEnabled} onChange={handleToggle} label="Master Autotune" />
+      }
+    >
+      <p className="-mt-1 mb-4 flex items-center gap-2 text-[11.5px] text-ink-muted" aria-live="polite">
+        <Lamp on={autotuneEnabled} />
+        {autotuneEnabled ? 'Locked to selected key and scale' : 'Bypassed, dry vocal signal'}
+      </p>
 
       <div
-        className={`mt-3.5 space-y-3 transition-opacity duration-200 ${
-          autotuneEnabled ? 'opacity-100' : 'opacity-45'
+        className={`space-y-4 transition-opacity duration-200 ${
+          autotuneEnabled ? 'opacity-100' : 'opacity-50'
         }`}
       >
         <RangeControl
@@ -1116,7 +1241,6 @@ const AutotuneSection = memo(function AutotuneSection() {
           onChange={handleRetune}
           leftHint="0 ms · Hard Snap"
           rightHint="250 ms · Natural"
-          tone="fuchsia"
         />
         <RangeControl
           label="Correction Strength"
@@ -1128,7 +1252,6 @@ const AutotuneSection = memo(function AutotuneSection() {
           onChange={handleStrength}
           leftHint="0% · Subtle"
           rightHint="100% · Full lock"
-          tone="fuchsia"
         />
         <RangeControl
           label="Humanize"
@@ -1140,52 +1263,38 @@ const AutotuneSection = memo(function AutotuneSection() {
           onChange={handleHumanize}
           leftHint="0% · Robotic"
           rightHint="100% · Loose vibrato"
-          tone="fuchsia"
         />
 
         {/* Low-Latency Window */}
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.06] bg-black/25 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-3 border-t border-hairline pt-4">
           <div className="min-w-0">
-            <p className="text-[11.5px] font-semibold text-slate-200">Low-Latency Window</p>
-            <p className="mt-0.5 text-[10px] leading-snug text-slate-500">
+            <p className="text-[12px] text-ink">Low-Latency Window</p>
+            <p className="mt-0.5 text-[11px] leading-snug text-ink-muted">
               1024 samples (tighter) vs 1536 samples (steadier low notes)
             </p>
           </div>
-          <div
-            className="flex shrink-0 items-center rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5"
-            role="group"
-            aria-label="Analysis window size"
-          >
-            <button
-              type="button"
-              onClick={() => patchFx({ lowLatencyWindow: true })}
-              aria-pressed={lowLatencyWindow}
-              title="1024-sample window — lowest latency"
-              className={`rounded-md px-2 py-1 font-mono text-[10.5px] font-bold transition ${
-                lowLatencyWindow
-                  ? 'bg-fuchsia-500/30 text-white shadow-[inset_0_0_0_1px_rgba(232,121,249,0.45)]'
-                  : 'text-slate-500 hover:text-slate-200'
-              }`}
-            >
-              1024
-            </button>
-            <button
-              type="button"
-              onClick={() => patchFx({ lowLatencyWindow: false })}
-              aria-pressed={!lowLatencyWindow}
-              title="1536-sample window — more stable detection"
-              className={`rounded-md px-2 py-1 font-mono text-[10.5px] font-bold transition ${
-                !lowLatencyWindow
-                  ? 'bg-violet-500/30 text-white shadow-[inset_0_0_0_1px_rgba(167,139,250,0.45)]'
-                  : 'text-slate-500 hover:text-slate-200'
-              }`}
-            >
-              1536
-            </button>
-          </div>
+          <Segmented
+            label="Analysis window size"
+            options={[
+              {
+                key: '1024',
+                text: '1024',
+                active: lowLatencyWindow,
+                title: '1024-sample window — lowest latency',
+                onSelect: () => patchFx({ lowLatencyWindow: true }),
+              },
+              {
+                key: '1536',
+                text: '1536',
+                active: !lowLatencyWindow,
+                title: '1536-sample window — more stable detection',
+                onSelect: () => patchFx({ lowLatencyWindow: false }),
+              },
+            ]}
+          />
         </div>
       </div>
-    </section>
+    </Module>
   );
 });
 
@@ -1206,55 +1315,58 @@ const ReverbDelayRack = memo(function ReverbDelayRack() {
 
   return (
     <RackSection
-      title="Plate Reverb & Slapback Delay"
-      tone="violet"
-      icon={<Waves className="h-3.5 w-3.5" />}
+      title="Reverb & Delay"
+      lit={reverbWet > 0 || delayWet > 0}
       badge={`${Math.round(reverbWet * 100)}% / ${Math.round(delayWet * 100)}%`}
     >
-      <RangeControl
-        label="Plate Reverb Mix"
-        value={Math.round(reverbWet * 100)}
-        min={0}
-        max={100}
-        step={1}
-        display={`${Math.round(reverbWet * 100)}%`}
-        onChange={handleReverbWet}
-        tone="violet"
-      />
-      <RangeControl
-        label="Plate Reverb Decay"
-        value={reverbDecaySec}
-        min={0.3}
-        max={6.0}
-        step={0.05}
-        display={`${reverbDecaySec.toFixed(2)} s`}
-        onChange={handleReverbDecay}
-        leftHint="0.30 s · Tight plate"
-        rightHint="6.00 s · Infinite wash"
-        tone="violet"
-      />
-      <RangeControl
-        label="Slapback Delay Mix"
-        value={Math.round(delayWet * 100)}
-        min={0}
-        max={100}
-        step={1}
-        display={`${Math.round(delayWet * 100)}%`}
-        onChange={handleDelayWet}
-        tone="cyan"
-      />
-      <RangeControl
-        label="Slapback Delay Time"
-        value={delayTimeMs}
-        min={50}
-        max={350}
-        step={5}
-        display={`${Math.round(delayTimeMs)} ms`}
-        onChange={handleDelayTime}
-        leftHint="50 ms · Slap"
-        rightHint="350 ms · Echo"
-        tone="cyan"
-      />
+      <SubUnit label="Plate reverb" lit={reverbWet > 0}>
+        <RangeControl
+          label="Plate Reverb Mix"
+          value={Math.round(reverbWet * 100)}
+          min={0}
+          max={100}
+          step={1}
+          display={`${Math.round(reverbWet * 100)}%`}
+          onChange={handleReverbWet}
+          leftHint="0% · Dry"
+          rightHint="100% · Wet"
+        />
+        <RangeControl
+          label="Plate Reverb Decay"
+          value={reverbDecaySec}
+          min={0.3}
+          max={6.0}
+          step={0.05}
+          display={`${reverbDecaySec.toFixed(2)} s`}
+          onChange={handleReverbDecay}
+          leftHint="0.30 s · Tight plate"
+          rightHint="6.00 s · Infinite wash"
+        />
+      </SubUnit>
+      <SubUnit label="Slapback delay" lit={delayWet > 0} spaced>
+        <RangeControl
+          label="Slapback Delay Mix"
+          value={Math.round(delayWet * 100)}
+          min={0}
+          max={100}
+          step={1}
+          display={`${Math.round(delayWet * 100)}%`}
+          onChange={handleDelayWet}
+          leftHint="0% · Dry"
+          rightHint="100% · Wet"
+        />
+        <RangeControl
+          label="Slapback Delay Time"
+          value={delayTimeMs}
+          min={50}
+          max={350}
+          step={5}
+          display={`${Math.round(delayTimeMs)} ms`}
+          onChange={handleDelayTime}
+          leftHint="50 ms · Slap"
+          rightHint="350 ms · Echo"
+        />
+      </SubUnit>
     </RackSection>
   );
 });
@@ -1275,8 +1387,7 @@ const EqRack = memo(function EqRack() {
   return (
     <RackSection
       title="3-Band EQ"
-      tone="cyan"
-      icon={<SlidersVertical className="h-3.5 w-3.5" />}
+      lit={eqLowDb !== 0 || eqMidDb !== 0 || eqHighDb !== 0}
       badge={`${signed(eqLowDb)} / ${signed(eqMidDb)} / ${signed(eqHighDb)} dB`}
     >
       <RangeControl
@@ -1289,7 +1400,7 @@ const EqRack = memo(function EqRack() {
         onChange={handleLow}
         leftHint="−12 dB · Thin"
         rightHint="+12 dB · Warmth"
-        tone="amber"
+        bipolar
       />
       <RangeControl
         label="Mid · 2.5 kHz presence"
@@ -1301,7 +1412,7 @@ const EqRack = memo(function EqRack() {
         onChange={handleMid}
         leftHint="−12 dB · Scoop"
         rightHint="+12 dB · Forward"
-        tone="cyan"
+        bipolar
       />
       <RangeControl
         label="High · 8 kHz shelf"
@@ -1313,7 +1424,7 @@ const EqRack = memo(function EqRack() {
         onChange={handleHigh}
         leftHint="−12 dB · Dark"
         rightHint="+12 dB · Air"
-        tone="cyan"
+        bipolar
       />
     </RackSection>
   );
@@ -1333,8 +1444,7 @@ const CompressorRack = memo(function CompressorRack() {
   return (
     <RackSection
       title="Compressor"
-      tone="fuchsia"
-      icon={<Activity className="h-3.5 w-3.5" />}
+      lit={compThresholdDb < 0 && compRatio > 1}
       badge={`${Math.round(compThresholdDb)} dB · ${compRatio.toFixed(1)}:1`}
       defaultOpen={false}
     >
@@ -1348,7 +1458,6 @@ const CompressorRack = memo(function CompressorRack() {
         onChange={handleThreshold}
         leftHint="−40 dB · Heavy squash"
         rightHint="0 dB · Off"
-        tone="fuchsia"
       />
       <RangeControl
         label="Ratio"
@@ -1360,7 +1469,6 @@ const CompressorRack = memo(function CompressorRack() {
         onChange={handleRatio}
         leftHint="1:1 · Clean"
         rightHint="12:1 · Brick wall"
-        tone="fuchsia"
       />
     </RackSection>
   );
@@ -1388,8 +1496,7 @@ const NoiseGateRack = memo(function NoiseGateRack() {
   return (
     <RackSection
       title="Noise Gate & Input"
-      tone="amber"
-      icon={<Mic className="h-3.5 w-3.5" />}
+      lit={gateOpenDb > -60}
       badge={`${Math.round(gateOpenDb)} dB · ${formatDb(inputGainDb)}`}
       defaultOpen={false}
     >
@@ -1403,11 +1510,9 @@ const NoiseGateRack = memo(function NoiseGateRack() {
         onChange={handleGate}
         leftHint="−60 dB · Always open"
         rightHint="−20 dB · Reject room noise"
-        tone="amber"
       />
-      <p className="-mt-1.5 text-[10px] leading-relaxed text-slate-500">
-        Gate opens above {Math.round(gateOpenDb)} dB and closes 10 dB below (
-        {Math.round(gateCloseDb)} dB) to prevent chatter.
+      <p className="-mt-2 font-mono text-[10.5px] leading-relaxed text-ink-muted">
+        Opens above {formatDb(Math.round(gateOpenDb))} · closes {formatDb(Math.round(gateCloseDb))}
       </p>
       <RangeControl
         label="Input Gain"
@@ -1419,7 +1524,6 @@ const NoiseGateRack = memo(function NoiseGateRack() {
         onChange={handleInputGain}
         leftHint="−12 dB"
         rightHint="+18 dB"
-        tone="amber"
       />
     </RackSection>
   );
@@ -1427,26 +1531,19 @@ const NoiseGateRack = memo(function NoiseGateRack() {
 
 const EffectsRackSection = memo(function EffectsRackSection() {
   return (
-    <section className="px-4 py-4">
-      <CardHeader
-        icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
-        title="Effects Rack"
-        tone="emerald"
-        right={
-          <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-300/90">
-            <Waves className="h-3 w-3" />
-            Signal Chain
-          </span>
-        }
-      />
-
-      <div className="space-y-2">
+    <Module
+      index="05"
+      title="Effects Rack"
+      flush
+      right={<span className="font-mono text-[10.5px] text-ink-muted">SIGNAL CHAIN</span>}
+    >
+      <div className="border-b border-hairline">
         <ReverbDelayRack />
         <EqRack />
         <CompressorRack />
         <NoiseGateRack />
       </div>
-    </section>
+    </Module>
   );
 });
 
@@ -1456,7 +1553,7 @@ const EffectsRackSection = memo(function EffectsRackSection() {
 
 export const VocalStudioPanel = memo(function VocalStudioPanel() {
   return (
-    <div className="flex flex-col divide-y divide-[#26262C]">
+    <div className="flex flex-col divide-y divide-hairline">
       <MicMonitoringSection />
       <KeyScaleSection />
       <PresetsSection />
